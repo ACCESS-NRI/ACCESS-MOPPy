@@ -4,6 +4,71 @@ Changelog
 This CHANGELOG documents only key changes between versions. For a full description
 of all changes see https://github.com/ACCESS-NRI/ACCESS-MOPPy/releases
 
+moppy-v1.9.2 (2026-11-30)
+-------------------------
+
+**Scientific Output Corrections & Studio Batch Builder**
+
+* **Soil, land and precipitation corrections**:
+
+  * Use CABLE's physical soil-layer centres and interfaces for ``tsl`` and
+    ``slthick`` in ACCESS-ESM1.5/1.6 output. Correct the deepest-layer
+    temperature coordinate, replace thickness layer indices with depths in
+    metres, mask all-zero ocean thickness columns and reject invalid layer
+    ordering, including unsigned indices (#851, #869)
+  * Preserve missing soil columns when summing ``mrso`` for ACCESS-ESM1.5/1.6
+    and ``mrfso`` for ACCESS-ESM1.6. Keep ocean cells masked in ACCESS-ESM1.6
+    ``tran`` and propagate missing values on occupied land tiles while
+    allowing zero-weight tiles to contribute zero (#854, #865)
+  * Replace the ACCESS-ESM1.6 ``mrsofc`` resource with soil water capacity
+    derived from the model's native field-capacity fraction, the 4.6 m soil
+    column and water density. The earlier resource represented water depth
+    at the wilting point with mass-per-area units. Preserve ocean missing
+    values and zero capacity over fully glaciated cells; include resource
+    provenance and a regeneration script (#862, #871)
+  * Clip negative ``prc`` and ``prsn`` to zero for ACCESS-ESM1.5/1.6, and
+    negative total ``pr`` for ACCESS-ESM1.6, preserving non-negative values
+    and missing data (#855, #877)
+
+* **Ocean chemistry and atmospheric coordinates**:
+
+  * Correct ``po4`` derived from nitrate using model-specific units: convert
+    ACCESS-ESM1.5 nitrate from mmol/m3 to mol/m3, and ACCESS-ESM1.6 nitrate
+    from mol/kg to mol/m3 using 1035 kg/m3, before applying the 16:1
+    nitrogen-to-phosphorus ratio (#868)
+  * Preserve paired hybrid-height interface bounds. Keep the source vertex
+    order of the height and terrain-following coefficients together so
+    reconstructed interfaces use matching ``a`` and ``b`` values (#867)
+
+* **Previously generated output**:
+
+  * Regenerate affected ``tsl``, ``slthick``, ``mrso``, ``mrfso``, ``tran``,
+    ``mrsofc`` and ``po4`` output for the models listed above. Regenerate
+    precipitation output containing negative values and atmospheric output
+    whose hybrid-height bounds were affected by independently sorting the
+    terrain-following coefficients
+  * These code corrections do not complete the separate published-data
+    errata and production reprocessing work
+
+* **MOPPy Studio beta**:
+
+  * Expand the separately packaged Studio beta to ``0.1.0b4`` with an
+    Overview page, a selectable batch-variable checklist, per-variable
+    resource settings and explicit CMIP6, CMIP6Plus and CMIP7 targets
+    (#878, #879)
+  * Add CMIP7 experiment Data Request lookup with pinned releases, priority
+    filtering and explicit selection before adding variables to a batch.
+    Add read-only native-input assessment, cached offline request lookup
+    and downloadable assessment reports. Sampled input checks do not
+    establish complete time coverage or scientific validity; requested time
+    subsets are displayed but not applied to the batch year range (#878, #879)
+  * Studio remains independently versioned and is not installed by the core
+    ACCESS-MOPPy package
+
+* **Vocabularies**:
+
+  * Update bundled CMIP7 CMOR tables to ``3b7171dc`` (#847, #848)
+
 moppy-v1.9.1 (2026-11-12)
 -------------------------
 
