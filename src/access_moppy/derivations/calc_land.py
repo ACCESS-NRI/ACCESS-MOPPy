@@ -601,6 +601,85 @@ calc_nitrogen_pool_kg_m2 = calc_mass_pool_kg_m2
 calc_nland_with_wood_products = calc_cland_with_wood_products
 
 
+def _esm16_frozen_water_layers(water, frozen_fraction, porosity):
+    """Recover native ACCESS-ESM1.6 ice mass without changing its land domain.
+
+    UM7 a1fd578, cable_implicit_driver.F90:548-590, writes STHF as ice
+    volume / smvcst, not an ice fraction of total water mass. Where smvcst
+    is zero (permanent ice in production), it leaves ice volume unnormalised.
+    CABLE 15f639d uses density_ice=921 kg m-3. Both conversions are linear,
+    so they also apply to time-averaged STHF with this fixed native ancillary.
+    """
+    import numpy as np
+    import xarray as xr
+
+    dim = "soil_model_level_number"
+    if dim not in water.dims or set(water.dims) != set(frozen_fraction.dims):
+        raise ValueError(
+            "Soil water and frozen fraction must share soil-layer dimensions"
+        )
+    if set(porosity.dims) != {"lat", "lon"}:
+        raise ValueError("Native soil porosity must have only lat and lon dimensions")
+    for axis in porosity.dims:
+        if axis not in water.coords or axis not in porosity.coords:
+            raise ValueError(
+                "Native porosity and soil water need explicit lat/lon coordinates"
+            )
+    water, frozen_fraction, porosity = xr.align(
+        water, frozen_fraction, porosity, join="exact", copy=False
+    )
+    _, bounds = cable_soil_geometry(_soil_levels(water))
+    thickness = xr.DataArray(
+        bounds[:, 1] - bounds[:, 0],
+        dims=dim,
+        coords={dim: water[dim]} if dim in water.coords else None,
+    )
+    valid_porosity = np.isfinite(porosity) & (porosity >= 0) & (porosity <= 1)
+    scale = xr.where(porosity > 0, porosity, 1.0).where(valid_porosity)
+    frozen = frozen_fraction * thickness * scale * 921.0
+    valid = (
+        np.isfinite(water)
+        & (water >= 0)
+        & np.isfinite(frozen_fraction)
+        & (frozen_fraction >= 0)
+        # Independent float32 diagnostics can differ by a few rounding units.
+        & (frozen <= water + abs(water) * 1e-6 + 1e-6)
+    )
+    frozen = frozen.where(valid).clip(max=water)
+    frozen.attrs = {"units": "kg m-2"}
+    return frozen.transpose(*water.dims)
+
+
+def calc_esm16_mrfso(water, frozen_fraction, porosity):
+    """Sum native frozen mass over all six CABLE layers; require every layer."""
+    import numpy as np
+
+    if not np.array_equal(_soil_levels(water), np.arange(1, 7)):
+        raise ValueError("Total frozen soil water requires all six CABLE layers")
+    return _esm16_frozen_water_layers(water, frozen_fraction, porosity).sum(
+        "soil_model_level_number", skipna=False, keep_attrs=True
+    )
+
+
+def calc_esm16_mrsfl(water, frozen_fraction, porosity):
+    """Native frozen mass by layer, including UM's permanent-ice convention."""
+    return _with_soil_depth(
+        _esm16_frozen_water_layers(water, frozen_fraction, porosity)
+    )
+
+
+def calc_esm16_mrsll(water, frozen_fraction, porosity):
+    """Liquid layer mass as total minus ice, including permanent-ice stores.
+
+    STHU is forced to zero on native zero-porosity cells even when they retain
+    liquid water. Use the mass residual to preserve the native water budget.
+    """
+    frozen = _esm16_frozen_water_layers(water, frozen_fraction, porosity)
+    liquid = water - frozen
+    liquid.attrs = {"units": "kg m-2"}
+    return _with_soil_depth(liquid)
+
+
 def calc_mrsfl(var1, var2):
     """Frozen water mass by CABLE soil layer, with physical depth centres."""
     return _with_soil_depth(var1 * var2)

@@ -4,25 +4,32 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from access_moppy.derivations import evaluate_expression
+from access_moppy.derivations import custom_functions, evaluate_expression
 from access_moppy.utilities import load_model_mappings
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize("lazy", [False, True], ids=["eager", "dask"])
-def test_mrfso_requires_complete_soil_columns(lazy):
+def test_mrfso_requires_complete_soil_columns(lazy, monkeypatch):
     # Frozen land, ocean, unfrozen land, missing moisture, missing ice fraction.
-    water = np.array([[4, np.nan, 4, 4, 4]] * 6, dtype=np.float32)
+    water = np.array([[2000, np.nan, 2000, 2000, 2000]] * 6, dtype=np.float32)
     ice = np.array([[0.5, np.nan, 0, 0.5, 0.5]] * 6, dtype=np.float32)
     water[0, 3] = np.nan
     ice[0, 4] = np.nan
     dim = "soil_model_level_number"
     raw = xr.Dataset(
         {
-            "fld_s08i223": ((dim, "lon"), water),
-            "fld_s08i230": ((dim, "lon"), ice),
-        }
+            "fld_s08i223": ((dim, "lat", "lon"), water[:, None, :]),
+            "fld_s08i230": ((dim, "lat", "lon"), ice[:, None, :]),
+        },
+        coords={"lat": [0.0], "lon": np.arange(5)},
     )
+    porosity = xr.DataArray(
+        [[0.4, np.nan, 0.4, 0.4, 0.4]],
+        dims=("lat", "lon"),
+        coords={"lat": raw.lat, "lon": raw.lon},
+    )
+    monkeypatch.setitem(custom_functions, "load_ressource_data", lambda *args: porosity)
     if lazy:
         raw = raw.chunk({dim: 2, "lon": 2})
 
@@ -33,9 +40,12 @@ def test_mrfso_requires_complete_soil_columns(lazy):
 
     assert (result.chunks is not None) == lazy
     expected = xr.DataArray(
-        np.array([12, np.nan, 0, np.nan, np.nan], dtype=np.float32), dims="lon"
+        [[847.32, np.nan, 0, np.nan, np.nan]],
+        dims=("lat", "lon"),
+        coords={"lat": raw.lat, "lon": raw.lon},
+        attrs={"units": "kg m-2"},
     )
-    xr.testing.assert_identical(result.compute(), expected)
+    xr.testing.assert_allclose(result.compute(), expected)
 
 
 @pytest.mark.unit

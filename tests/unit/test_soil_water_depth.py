@@ -150,11 +150,12 @@ def test_reduced_output_replaces_detached_indices_with_associated_scalar(
     np.testing.assert_array_equal(result.water, ds.water)
 
 
-def test_layered_output_attaches_bounds_for_selected_model_layers():
+@pytest.mark.parametrize(
+    "operation", ["calc_mrsol", "calc_esm16_mrsfl", "calc_esm16_mrsll"]
+)
+def test_layered_output_attaches_bounds_for_selected_model_layers(operation):
     water = calc_mrsol(soil([2, 3, 4], [1, 3, 6]))
-    result = coordinate_setup(
-        "calc_mrsol", water.to_dataset(name="water"), {"units": "m"}
-    )
+    result = coordinate_setup(operation, water.to_dataset(name="water"), {"units": "m"})
     assert result.depth_bnds.dims == ("depth", "bnds")
     np.testing.assert_allclose(
         result.depth_bnds, [[0, 0.022], [0.08, 0.234], [1.728, 4.6]]

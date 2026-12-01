@@ -9,3 +9,4 @@ src/access_moppy.egg-info
 .pixi
 notebooks/.ipynb_checkpoints
 *.nc
+!src/access_moppy/resources/fx.soil_porosity_ACCESS-ESM1-6.nc
