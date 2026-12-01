@@ -88,6 +88,31 @@ def test_all_six_layers_and_exact_grid_required():
         calc_esm16_mrfso(w, f.assign_coords({DIM: np.arange(2, 8)}), p)
 
 
+def test_layered_mass_requires_soil_layer_dimension():
+    w, f, p = native_fields()
+    with pytest.raises(ValueError, match="share soil-layer dimensions"):
+        calc_esm16_mrsfl(w.isel({DIM: 0}), f.isel({DIM: 0}), p)
+
+
+def test_frozen_fraction_must_share_water_dimensions():
+    w, f, p = native_fields()
+    with pytest.raises(ValueError, match="share soil-layer dimensions"):
+        calc_esm16_mrfso(w, f.isel(lat=0), p)
+
+
+@pytest.mark.parametrize("axis", ["lat", "lon"])
+def test_porosity_requires_both_horizontal_dimensions(axis):
+    w, f, p = native_fields()
+    with pytest.raises(ValueError, match="only lat and lon dimensions"):
+        calc_esm16_mrfso(w, f, p.isel({axis: 0}))
+
+
+def test_porosity_rejects_extra_dimensions():
+    w, f, p = native_fields()
+    with pytest.raises(ValueError, match="only lat and lon dimensions"):
+        calc_esm16_mrfso(w, f, p.expand_dims(time=[0]))
+
+
 def test_roundoff_at_fully_frozen_limit_and_inconsistent_inputs():
     w, f, p = native_fields()
     exact = DZ * 0.4 * 921 * 0.5
