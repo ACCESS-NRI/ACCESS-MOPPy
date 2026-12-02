@@ -659,6 +659,14 @@ class TestDiscoverFiles:
         with pytest.raises(ValueError, match="Invalid compound_name"):
             discover_files(tmp_path, "no_dot_here", model_id="ACCESS-ESM1-6")
 
+    def test_unknown_cmip7_branded_name_raises(self, tmp_path):
+        request = "landIce.unknown_diagnostic.tavg-u-hxy-lnd.mon.glb"
+        with pytest.raises(
+            FileDiscoveryError, match="Unknown CMIP7 compound name"
+        ) as error:
+            discover_files(tmp_path, request, model_id="ACCESS-ESM1-6")
+        assert request in str(error.value)
+
     def test_unknown_variable_raises(self, tmp_path):
         with pytest.raises(FileDiscoveryError, match="No supported mapping"):
             discover_files(

@@ -110,6 +110,17 @@ def test_monthly_snow_cover_rejects_incomplete_daily_axis(bad_interval):
         calc_monthly_snow_cover(snow, xr.DataArray(1.0))
 
 
+@pytest.mark.parametrize(
+    "coords",
+    [{}, {"time": xr.date_range("1952-01-01T12:00:00", periods=2)}],
+    ids=["no-time-coordinates", "two-days"],
+)
+def test_monthly_snow_cover_requires_a_daily_time_axis(coords):
+    snow = xr.DataArray([1.0, 0.0], dims="time", coords=coords)
+    with pytest.raises(ValueError, match="complete months of daily snow amount"):
+        calc_monthly_snow_cover(snow, xr.DataArray(1.0))
+
+
 class TestCalcSnc:
     """Tests for calc_snc()."""
 
