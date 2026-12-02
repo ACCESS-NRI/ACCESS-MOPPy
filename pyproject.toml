@@ -171,7 +171,7 @@ PYTHONHOME = ""
 [tool.pixi.pypi-dependencies]
 access_moppy = { path = ".", editable = true }
 # Updated by .github/workflows/update-wcrp-plugin.yml after stable releases.
-cc-plugin-wcrp = "==2.3.5"
+cc-plugin-wcrp = "==2.4.0"
 esgvoc = "*"
 
 [tool.pixi.pypi-exclude-newer]
