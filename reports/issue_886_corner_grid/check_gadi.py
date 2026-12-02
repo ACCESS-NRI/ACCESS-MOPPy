@@ -25,7 +25,7 @@ PUBLICATION = Path(
 )
 PUBLICATION_ESM15 = Path(
     "/g/data/fs38/publications/CMIP6/CMIP/CSIRO/ACCESS-ESM1-5/"
-    "historical/r1i1p1f1/SImon/siu/gn/latest/"
+    "historical/r1i1p1f1/SImon/siu/gn/files/d20200817/"
     "siu_SImon_ACCESS-ESM1-5_historical_r1i1p1f1_gn_185001-201412.nc"
 )
 PRODUCTS = {
@@ -33,7 +33,7 @@ PRODUCTS = {
     "siv": ("si", "g116", "v20261001"),
     "sistrxdtop": ("si", "g116", "v20261117"),
     "sistrydtop": ("si", "g116", "v20261117"),
-    "siconc": ("u", "g118", None),
+    "siconc": ("u", "g118", "v20261001"),
 }
 PARENT_KEYS = (
     "parent_experiment_id",
@@ -50,7 +50,7 @@ PARENT_KEYS = (
 
 def publication(name):
     area, grid, version = PRODUCTS[name]
-    directory = PUBLICATION / name / f"tavg-u-hxy-{area}" / grid / (version or "latest")
+    directory = PUBLICATION / name / f"tavg-u-hxy-{area}" / grid / version
     return sorted(directory.glob("*_010101-*.nc"))[0]
 
 
