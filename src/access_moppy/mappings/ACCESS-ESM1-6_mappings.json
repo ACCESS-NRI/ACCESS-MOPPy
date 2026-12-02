@@ -1970,22 +1970,22 @@
             ],
             "calculation": {
                 "type": "formula",
-                "operation": "sum",
+                "operation": "calc_esm16_mrfso",
                 "args": [
+                    "fld_s08i223",
+                    "fld_s08i230",
                     {
-                        "operation": "multiply",
-                        "operands": [
-                            "fld_s08i223",
-                            "fld_s08i230"
+                        "operation": "load_ressource_data",
+                        "args": [
+                            {
+                                "literal": "fx.soil_porosity_ACCESS-ESM1-6.nc"
+                            },
+                            {
+                                "literal": "soil_porosity"
+                            }
                         ]
                     }
-                ],
-                "kwargs": {
-                    "dim": {
-                        "literal": "soil_model_level_number"
-                    },
-                    "skipna": false
-                }
+                ]
             },
             "CF standard Name": "soil_frozen_water_content",
             "model_variable_units": {
@@ -3331,10 +3331,21 @@
             ],
             "calculation": {
                 "type": "formula",
-                "operation": "calc_mrsfl",
+                "operation": "calc_esm16_mrsfl",
                 "args": [
                     "fld_s08i223",
-                    "fld_s08i230"
+                    "fld_s08i230",
+                    {
+                        "operation": "load_ressource_data",
+                        "args": [
+                            {
+                                "literal": "fx.soil_porosity_ACCESS-ESM1-6.nc"
+                            },
+                            {
+                                "literal": "soil_porosity"
+                            }
+                        ]
+                    }
                 ]
             },
             "CF standard Name": "frozen_water_content_of_soil_layer",
@@ -3354,20 +3365,31 @@
             "positive": null,
             "model_variables": [
                 "fld_s08i223",
-                "fld_s08i229"
+                "fld_s08i230"
             ],
             "calculation": {
                 "type": "formula",
-                "operation": "calc_mrsll",
+                "operation": "calc_esm16_mrsll",
                 "args": [
                     "fld_s08i223",
-                    "fld_s08i229"
+                    "fld_s08i230",
+                    {
+                        "operation": "load_ressource_data",
+                        "args": [
+                            {
+                                "literal": "fx.soil_porosity_ACCESS-ESM1-6.nc"
+                            },
+                            {
+                                "literal": "soil_porosity"
+                            }
+                        ]
+                    }
                 ]
             },
             "CF standard Name": "liquid_water_content_of_soil_layer",
             "model_variable_units": {
                 "fld_s08i223": "kg m-2",
-                "fld_s08i229": "1"
+                "fld_s08i230": "1"
             }
         },
         "mrso": {

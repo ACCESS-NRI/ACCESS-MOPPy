@@ -394,6 +394,8 @@ class Atmosphere_CMORiser(CMORiser):
 
         operation = self.mapping[self.cmor_name].get("calculation", {}).get("operation")
         if operation not in {
+            "calc_esm16_mrsfl",
+            "calc_esm16_mrsll",
             "calc_mrsfl",
             "calc_mrsll",
             "calc_mrsol",

@@ -4,6 +4,17 @@ Changelog
 This CHANGELOG documents only key changes between versions. For a full description
 of all changes see https://github.com/ACCESS-NRI/ACCESS-MOPPy/releases
 
+Unreleased
+----------
+
+* Correct ACCESS-ESM1.6 ``mrfso``, ``mrsfl`` and ``mrsll`` using the native
+  frozen-volume diagnostic, soil porosity, CABLE layer thicknesses and ice
+  density. The earlier formulas incorrectly treated saturation diagnostics
+  as fractions of total water mass. Preserve native ocean masks, zero frozen
+  water and the permanent-ice diagnostic convention; attach physical bounds
+  to both layered products. ``mrsll`` now requires STASH s08i230 instead of
+  s08i229. Previously generated affected output needs regeneration (#882).
+
 moppy-v1.9.2 (2026-11-30)
 -------------------------
 
