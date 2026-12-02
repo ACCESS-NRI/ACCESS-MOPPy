@@ -85,10 +85,8 @@ class SeaIce_CMORiser(Ocean_CMORiser):
 
         Sea-ice models often store coordinate information in variable attributes:
         - coordinates="TLON TLAT" indicates T-grid
-        - coordinates="ULON ULAT" indicates U-grid
+        - coordinates="ULON ULAT" indicates the CICE U-grid (B-grid corner)
         - coordinates="VLON VLAT" indicates V-grid
-
-        Falls back to standard coordinate-based detection if attribute method fails.
         """
         # First check variable coordinate attributes (sea-ice specific)
         for var_name, var in self.ds.data_vars.items():
@@ -338,7 +336,14 @@ class SeaIce_CMORiser(Ocean_CMORiser):
         has_spatial_dims = bool(set(self.ds[self.cmor_name].dims) & {"i", "j"})
 
         if has_spatial_dims:
-            self.grid_info = self.supergrid.extract_grid(grid_type, arakawa, symmetric)
+            # CICE puts both velocity components at B-grid corners. Keep its
+            # U-grid metadata key and use C for the supergrid's corner geometry.
+            supergrid_position = (
+                "C" if arakawa == "B" and grid_type == "U" else grid_type
+            )
+            self.grid_info = self.supergrid.extract_grid(
+                supergrid_position, arakawa, symmetric
+            )
             self.ds = self.ds.assign_coords(
                 {
                     "i": self.grid_info["i"],

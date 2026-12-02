@@ -1,11 +1,15 @@
 from unittest.mock import Mock, patch
 
+import netCDF4
 import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
 
+from access_moppy import ACCESS_ESM_CMORiser
+from access_moppy.ocean_supergrid import Supergrid
 from access_moppy.sea_ice import SeaIce_CMORiser
+from tests.mocks.mock_data import create_mock_supergrid_dataset
 
 
 class TestSeaIceCMORiser:
@@ -191,6 +195,111 @@ class TestSeaIceCMORiser:
             assert "XLON XLAT" in msg
             assert "ice_thick" in msg
             assert "<missing>" in msg
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize(
+        ("variable", "area", "units", "native_grid", "grid_label"),
+        [
+            ("siu", "si", "m s-1", "U", "g116"),
+            ("siv", "si", "m s-1", "U", "g116"),
+            ("sistrxdtop", "si", "N m-2", "U", "g116"),
+            ("sistrydtop", "si", "N m-2", "U", "g116"),
+            ("siconc", "u", "%", "T", "g118"),
+        ],
+    )
+    def test_writes_cice_grid_centres_and_bounds(
+        self,
+        tmp_path,
+        monkeypatch,
+        parent_experiment_config,
+        variable,
+        area,
+        units,
+        native_grid,
+        grid_label,
+    ):
+        supergrid = create_mock_supergrid_dataset(ny=2, nx=3)
+        grid_path = tmp_path / "supergrid.nc"
+        supergrid.to_netcdf(grid_path)
+        monkeypatch.setattr(Supergrid, "get_supergrid_path", lambda *_: grid_path)
+
+        if native_grid == "U":
+            longitude = supergrid.x.values[2::2, 2::2]
+            latitude = supergrid.y.values[2::2, 2::2]
+            first_longitude_vertices = [60.0, 180.0, 180.0, 60.0]
+            first_latitude_vertices = [-45.0, -45.0, 45.0, 45.0]
+        else:
+            longitude = supergrid.x.values[1::2, 1::2]
+            latitude = supergrid.y.values[1::2, 1::2]
+            first_longitude_vertices = [0.0, 120.0, 120.0, 0.0]
+            first_latitude_vertices = [-90.0, -90.0, 0.0, 0.0]
+
+        dims = ("nj", "ni")
+        lon_name, lat_name = f"{native_grid}LON", f"{native_grid}LAT"
+        values = np.array([[[0.0, np.nan, 0.5], [0.125, 0.25, 1.0]]], dtype=np.float32)
+        native = xr.Dataset(
+            {
+                variable: (
+                    ("time", *dims),
+                    values,
+                    {"units": units, "coordinates": f"{lon_name} {lat_name} time"},
+                ),
+                lon_name: (dims, longitude, {"units": "degrees_east"}),
+                lat_name: (dims, latitude, {"units": "degrees_north"}),
+                "time_bounds": (("time", "d2"), [[0.0, 31.0]]),
+            },
+            coords={
+                "time": (
+                    "time",
+                    [15.5],
+                    {
+                        "units": "days since 1850-01-01 00:00:00",
+                        "calendar": "proleptic_gregorian",
+                        "bounds": "time_bounds",
+                    },
+                )
+            },
+        )
+        native_path = tmp_path / "cice.nc"
+        native.to_netcdf(native_path)
+
+        with ACCESS_ESM_CMORiser(
+            input_data=native_path,
+            output_path=tmp_path / "output",
+            compound_name=f"seaIce.{variable}.tavg-u-hxy-{area}.mon.glb",
+            cmip_version="CMIP7",
+            source_id="ACCESS-ESM1-6",
+            experiment_id="historical",
+            variant_label="r1i1p1f1",
+            parent_info={
+                **parent_experiment_config,
+                "parent_source_id": "ACCESS-ESM1-6",
+                "parent_mip_era": "CMIP7",
+            },
+            write_prefetch=1,
+        ) as driver:
+            driver.run(write_output=True)
+            assert driver.cmoriser.grid_type == native_grid
+            (output,) = driver.cmoriser.written_files
+
+        with netCDF4.Dataset(output) as written:
+            assert written.grid_label == grid_label
+            assert written[variable].coordinates == "latitude longitude"
+            np.testing.assert_array_equal(written["longitude"][:], longitude % 360)
+            np.testing.assert_array_equal(written["latitude"][:], latitude)
+            for axis, expected in (
+                ("longitude", first_longitude_vertices),
+                ("latitude", first_latitude_vertices),
+            ):
+                assert written[axis].bounds == f"vertices_{axis}"
+                np.testing.assert_array_equal(
+                    written[f"vertices_{axis}"][0, 0], expected
+                )
+            np.testing.assert_array_equal(written[variable][:].filled(np.nan), values)
+            np.testing.assert_array_equal(written["time"][:], native.time.values)
+            np.testing.assert_array_equal(
+                written["time_bnds"][:], native.time_bounds.values
+            )
 
     @pytest.mark.unit
     def test_get_dim_rename_unsupported_source_id_mentions_access_prefix(
