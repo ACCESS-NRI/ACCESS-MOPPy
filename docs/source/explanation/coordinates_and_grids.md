@@ -97,14 +97,17 @@ logical grid indices, and CMIP output must carry 2-D auxiliary coordinates
 
 The shared supergrid supplies `long_name="latitude"` and
 `long_name="longitude"` for both ocean and sea-ice auxiliary coordinates. The
-integer `i` and `j` coordinates describe cell indices along the first and second
-logical dimensions. These are **structured curvilinear** grids. The CMIP7 grids
-table and CMIP7 vocabulary 2.5.4 recommend index descriptions mentioning an
-"unstructured grid"; MOPPy keeps its truthful index descriptions, so the beta WCRP
-checker may still report that wording difference, tracked in
-[CMIP7-CVs issue #915](https://github.com/WCRP-CMIP/CMIP7-CVs/issues/915). A
-descriptive recommendation must not change the grid topology or where the data
-are located.
+integer `i` and `j` coordinates use `cell index along first dimension` and
+`cell index along second dimension` as their long names. These descriptions
+reflect the logical dimensions of these **structured curvilinear** grids.
+
+CMIP7 vocabulary 2.5.4 used index descriptions mentioning an "unstructured grid".
+[CMIP7-CVs PR #930](https://github.com/WCRP-CMIP/CMIP7-CVs/pull/930) restored the
+descriptions already used by MOPPy, resolving
+[CMIP7-CVs issue #915](https://github.com/WCRP-CMIP/CMIP7-CVs/issues/915). No change
+to MOPPy's index descriptions or grid topology is needed. Validation with older,
+pinned vocabularies can still report the historical wording difference; those
+results do not establish the outcome of a checker run with the corrected CVs.
 
 ### Reconstructing geometry from the supergrid
 
