@@ -517,6 +517,7 @@ class ACCESS_ESM_CMORiser:
                     model_id=effective_model_id,
                     start_year=start_year,
                     end_year=end_year,
+                    cmip_version=cmip_version,
                 )
             except FileDiscoveryError as exc:
                 raise ValueError(
@@ -532,6 +533,7 @@ class ACCESS_ESM_CMORiser:
                     model_id=effective_model_id,
                     start_year=start_year,
                     end_year=end_year,
+                    cmip_version=cmip_version,
                 )
                 raise ValueError(
                     f"No files found for '{self.cmip6_compound_name}' "

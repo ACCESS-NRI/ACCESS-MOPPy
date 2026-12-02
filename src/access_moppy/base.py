@@ -1137,16 +1137,16 @@ class CMORiser:
             # Check if coordinate contains cftime objects
             if coord.size > 0:
                 # Get first value to check type
-                first_val = (
-                    coord.isel({coord.dims[0]: 0}).values.item()
-                    if coord.size > 0
-                    else None
-                )
+                first_val = coord.isel(dict.fromkeys(coord.dims, 0)).values.item()
 
                 if first_val is not None and isinstance(first_val, cftime.datetime):
                     # Extract time encoding attributes
-                    units = coord.attrs.get("units")
-                    calendar = coord.attrs.get("calendar", "proleptic_gregorian")
+                    units = coord.attrs.get("units") or coord.encoding.get("units")
+                    calendar = (
+                        coord.attrs.get("calendar")
+                        or coord.encoding.get("calendar")
+                        or first_val.calendar
+                    )
 
                     if units is None:
                         warnings.warn(
@@ -1241,7 +1241,12 @@ class CMORiser:
                 )
             return
 
-        freq_hint = self._target_frequency_hint()
+        source_frequency = self.mapping.get(self.cmor_name, {}).get("input_frequency")
+        freq_hint = (
+            self._target_frequency_hint(f"{source_frequency}.{self.cmor_name}")
+            if source_frequency
+            else self._target_frequency_hint()
+        )
         if freq_hint is None:
             return
 
@@ -1431,7 +1436,7 @@ class CMORiser:
             else:
                 logger.debug("No dataset loaded, cannot rechunk")
 
-    def _target_frequency_hint(self):
+    def _target_frequency_hint(self, compound_name=None):
         """Map the CMOR table's target frequency to a coarse label
         ("daily"/"monthly"/"yearly") for time-bounds construction.
 
@@ -1439,10 +1444,11 @@ class CMORiser:
         frequency cannot be inferred from point spacing. Returns None when the
         frequency is not determinable or is sub-daily.
         """
-        if not self.compound_name:
+        compound_name = compound_name or self.compound_name
+        if not compound_name:
             return None
         try:
-            target = parse_cmip6_table_frequency(self.compound_name)
+            target = parse_cmip6_table_frequency(compound_name)
         except Exception:
             return None
         days = target.total_seconds() / 86400

@@ -52,7 +52,8 @@
                 "landIce": {
                     "subdir": ["atmosphere/netCDF", "atmosphere"],
                     "frequency_patterns": {
-                        "mon": ["*.pa-*_mon.nc", "access-esm1p6.um7p3.*.{model_var}.1mon.*.*.nc"]
+                        "mon": ["*.pa-*_mon.nc", "access-esm1p6.um7p3.*.{model_var}.1mon.*.*.nc"],
+                        "day": ["*.pe-*_dai.nc", "access-esm1p6.um7p3.*.{model_var}.1day.*.*.nc"]
                     }
                 },
                 "sea_ice": {
@@ -4625,23 +4626,20 @@
                 "fld_s08i236": "kg m-2",
                 "fld_s03i395": "1"
             },
-            "calculation_overrides": {
+            "mapping_overrides": {
                 "CMIP7": {
-                    "type": "formula",
-                    "operation": "mask_land",
-                    "args": [
-                        {
-                            "operation": "calc_snc",
-                            "args": [
-                                "fld_s03i317",
-                                "fld_s08i236"
-                            ],
-                            "kwargs": {
-                                "landfrac": 1.0
-                            }
-                        },
-                        "fld_s03i395"
-                    ]
+                    "input_frequency": "day",
+                    "model_variables": ["fld_s00i023", "fld_s03i317"],
+                    "model_variable_units": {
+                        "fld_s00i023": "kg m-2",
+                        "fld_s03i317": "1"
+                    },
+                    "calculation": {
+                        "type": "formula",
+                        "operation": "calc_monthly_snow_cover",
+                        "args": ["fld_s00i023", "fld_s03i317"]
+                    },
+                    "comment": "Estimated as the percentage of days in the month with positive daily grid-cell snow amount (fld_s00i023). Tile fractions (fld_s03i317) identify land cells. This estimate treats the land in each cell as snow-covered on those days."
                 }
             }
         },

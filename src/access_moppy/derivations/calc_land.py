@@ -1,5 +1,13 @@
 #!/usr/bin/env python
 
+import numpy as np
+import xarray as xr
+
+from access_moppy.derivations.calc_utils import (
+    _mask_missing_values_for_reduction,
+    _monthly_midpoint_coord,
+)
+
 
 def mask_land(var, landfrac):
     """Keep a field where native land fraction is positive; mask ocean cells.
@@ -12,14 +20,52 @@ def mask_land(var, landfrac):
     grid cell, such as UM downwelling shortwave radiation, not to convert a
     mixed land/ocean surface flux into a land-only flux.
     """
-    import xarray as xr
-
     if any("pseudo_level" in dim for dim in landfrac.dims):
         landfrac = landfrac.sum(_tile_dim(landfrac), min_count=1)
     if not set(landfrac.dims).issubset(var.dims):
         raise ValueError("Land fraction must use the field's grid dimensions.")
     var, landfrac = xr.align(var, landfrac, join="exact", copy=False)
     return var.where(landfrac > 0)
+
+
+def calc_monthly_snow_cover(snow, tilefrac):
+    """Estimate land snow cover as the percentage of days with grid-cell snow."""
+    if "time" not in snow.coords or snow["time"].size < 3:
+        raise ValueError(
+            "Monthly snow cover requires complete months of daily snow amount"
+        )
+
+    source_time = snow["time"]
+    time = source_time
+    if np.issubdtype(time.dtype, np.number):
+        time = xr.decode_cf(xr.Dataset(coords={"time": time}))["time"]
+    days = time.dt.day.values
+    if (
+        xr.infer_freq(time) != "D"
+        or days[0] != 1
+        or days[-1] != time.dt.days_in_month.values[-1]
+    ):
+        raise ValueError(
+            "Monthly snow cover requires complete months of daily snow amount"
+        )
+
+    # Waiting until month-end to test for snow makes a brief event look like
+    # a whole month of snow. Make the presence test on each day first.
+    snow = _mask_missing_values_for_reduction(snow)
+    tilefrac = _mask_missing_values_for_reduction(tilefrac)
+    snowy_day = (snow > 0).where(np.isfinite(snow))
+    daily = mask_land(snowy_day, tilefrac).assign_coords(time=time)
+    # A missing day leaves that cell's monthly percentage unknown.
+    monthly = 100.0 * daily.resample(time="MS").mean(skipna=False, keep_attrs=False)
+    monthly = monthly.assign_coords(time=_monthly_midpoint_coord(monthly["time"]))
+    monthly.attrs["units"] = "%"
+    monthly["time"].attrs = source_time.attrs.copy()
+    monthly["time"].encoding = {
+        key: source_time.encoding[key]
+        for key in ("units", "calendar")
+        if key in source_time.encoding
+    }
+    return monthly
 
 
 def land_tile_mean(var, tilefrac, landfrac=None):
@@ -30,8 +76,6 @@ def land_tile_mean(var, tilefrac, landfrac=None):
     Without ``landfrac``, ocean cells are missing. With it, values are multiplied
     by the land fraction and pure-ocean cells are zero (e.g. grid-cell tran).
     """
-    import xarray as xr
-
     dim = _tile_dim(tilefrac)
     var_dim = _tile_dim(var)
     if var_dim != dim:

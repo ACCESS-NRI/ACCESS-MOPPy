@@ -78,7 +78,25 @@ def test_baseline_land_means_keep_coastal_values_and_mask_ocean(
     context = {f"fld_s03i{stash}": raw * factor for stash, factor in fields.items()}
     context["fld_s03i317"] = tiles([[0.2, 0.3, 0.5]] * 3)
     context["fld_s03i395"] = landfrac.chunk({"lon": 2}) if lazy else landfrac
-    if name == "snc":
+    daily_snc = name == "snc" and model_id == "ACCESS-ESM1-6" and mip_era == "CMIP7"
+    if daily_snc:
+        time = xr.date_range("1952-06-01T12:00:00", periods=92)
+        month_indices = xr.DataArray(np.repeat([0, 1, 2], [30, 31, 31]), dims="time")
+        daily_tiles = (
+            context["fld_s03i317"].isel(time=month_indices).assign_coords(time=time)
+        )
+        daily_tiles = daily_tiles.where(landfrac > 0, 0)
+        snowy = xr.DataArray((np.arange(92) < 21) | (np.arange(92) >= 61), dims="time")
+        context = {
+            "fld_s00i023": xr.ones_like(daily_tiles.isel({tile_dim: 0}, drop=True))
+            * snowy,
+            "fld_s03i317": daily_tiles,
+        }
+        coords["time"] = np.array(
+            ["1952-06-16", "1952-07-16T12:00:00", "1952-08-16T12:00:00"],
+            dtype="datetime64[ns]",
+        )
+    elif name == "snc":
         # Positive snow amount is a presence test: retain partial cover,
         # snow-free land and complete cover, independently of snow depth.
         context["fld_s08i236"] = tiles([[1, 0, 20], [0, 0, 0], [1, 2, 3]])
@@ -123,7 +141,12 @@ def test_snc_override_selects_only_cmip7_monthly_land_mean(model_id):
     explicit = load_model_mappings("LImon.snc", model_id, cmip_version="CMIP7")
     assert branded == explicit
     assert original["snc"]["calculation"]["operation"] == "calc_snc"
-    assert explicit["snc"]["calculation"]["operation"] == "mask_land"
+    if model_id == "ACCESS-ESM1-6":
+        assert explicit["snc"]["calculation"]["operation"] == "calc_monthly_snow_cover"
+        assert explicit["snc"]["input_frequency"] == "day"
+        assert explicit["snc"]["model_variables"] == ["fld_s00i023", "fld_s03i317"]
+    else:
+        assert explicit["snc"]["calculation"]["operation"] == "mask_land"
     # Loading a version override must not leak into subsequent requests.
     assert load_model_mappings("LImon.snc", model_id) == original
     assert load_model_mappings("LImon.snc", model_id, cmip_version="CMIP6") == original
@@ -131,3 +154,4 @@ def test_snc_override_selects_only_cmip7_monthly_land_mean(model_id):
         other = load_model_mappings(request, model_id, cmip_version="CMIP7")["snc"]
         assert other["calculation"] == original["snc"]["calculation"]
         assert "calculation_overrides" not in other
+        assert "mapping_overrides" not in other

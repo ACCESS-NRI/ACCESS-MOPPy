@@ -466,6 +466,14 @@ class Atmosphere_CMORiser(CMORiser):
         self._check_units(self.cmor_name, cmor_attrs.get("units"))
 
         self._apply_cmor_variable_attributes(cmor_attrs)
+        mapping_comment = (
+            getattr(self, "mapping", {}).get(self.cmor_name, {}).get("comment")
+        )
+        if mapping_comment:
+            attrs = self.ds[self.cmor_name].attrs
+            attrs["comment"] = " ".join(
+                filter(None, (attrs.get("comment"), mapping_comment))
+            )
         self._drop_stale_range_attributes(cmor_attrs)
 
         # A geophysical data variable must never carry an `axis` attribute: the

@@ -7,6 +7,7 @@ import xarray as xr
 from access_moppy.derivations.calc_land import (
     calc_cland_with_wood_products,
     calc_mass_pool_kg_m2,
+    calc_monthly_snow_cover,
     calc_nland_with_wood_products,
     calc_product_pool_kg_m2,
     calc_rootd,
@@ -55,6 +56,58 @@ def _make_inputs(tilefrac_data, snow_data, landfrac_data=None):
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("calendar", "ndays"),
+    [("proleptic_gregorian", 29), ("noleap", 28), ("360_day", 30)],
+)
+def test_monthly_snow_cover_counts_days_and_preserves_missing(calendar, ndays):
+    time = xr.DataArray(
+        np.arange(ndays) + 0.5,
+        dims="time",
+        attrs={"units": "days since 1952-02-01", "calendar": calendar},
+    )
+    snow = np.zeros((ndays, 7))
+    snow[0, :2] = [0.125, 125]
+    snow[:, 3] = 2
+    snow[0, 4] = 1e20
+    snow[:, 5] = np.nan
+    snow[0, 6] = np.inf
+    snow = xr.DataArray(
+        snow,
+        dims=["time", "lon"],
+        coords={"time": time},
+        attrs={"missing_value": 1e20},
+    ).chunk({"time": 9})
+    tiles = xr.DataArray(
+        [[0.6, 0.3, 0.6, 0, 0.6, 0.6, 0.6], [0.4, 0.2, 0.4, 0, 0.4, 0.4, 0.4]],
+        dims=["pseudo_level", "lon"],
+    )
+
+    monthly = calc_monthly_snow_cover(snow, tiles)
+
+    assert monthly.chunks is not None
+    assert monthly.attrs["units"] == "%"
+    assert monthly.time.attrs["calendar"] == calendar
+    assert (monthly.time.dt.day.item(), monthly.time.dt.hour.item()) == (
+        ndays // 2 + 1,
+        ndays % 2 * 12,
+    )
+    np.testing.assert_allclose(
+        monthly.compute(),
+        [[100 / ndays, 100 / ndays, 0, np.nan, np.nan, np.nan, np.nan]],
+    )
+
+
+@pytest.mark.parametrize(
+    "bad_interval", [slice(1, None), slice(None, -1), slice(None, None, 2)]
+)
+def test_monthly_snow_cover_rejects_incomplete_daily_axis(bad_interval):
+    time = xr.date_range("1952-01-01T12:00:00", periods=31)[bad_interval]
+    snow = xr.DataArray(np.ones(len(time)), dims="time", coords={"time": time})
+    with pytest.raises(ValueError, match="complete months of daily snow amount"):
+        calc_monthly_snow_cover(snow, xr.DataArray(1.0))
 
 
 class TestCalcSnc:
