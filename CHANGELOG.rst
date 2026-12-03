@@ -4,16 +4,65 @@ Changelog
 This CHANGELOG documents only key changes between versions. For a full description
 of all changes see https://github.com/ACCESS-NRI/ACCESS-MOPPy/releases
 
-Unreleased
-----------
+moppy-v1.9.3 (2026-12-04)
+-------------------------
 
-* Correct ACCESS-ESM1.6 ``mrfso``, ``mrsfl`` and ``mrsll`` using the native
-  frozen-volume diagnostic, soil porosity, CABLE layer thicknesses and ice
-  density. The earlier formulas incorrectly treated saturation diagnostics
-  as fractions of total water mass. Preserve native ocean masks, zero frozen
-  water and the permanent-ice diagnostic convention; attach physical bounds
-  to both layered products. ``mrsll`` now requires STASH s08i230 instead of
-  s08i229. Previously generated affected output needs regeneration (#882).
+**Soil Water, Snow Cover & Sea-Ice Grid Corrections**
+
+* **Frozen and liquid soil water**:
+
+  * Correct ACCESS-ESM1.6 ``mrfso``, ``mrsfl`` and ``mrsll`` using the native
+    frozen-volume diagnostic, bundled soil porosity, CABLE layer thicknesses
+    and ice density. The earlier formulas incorrectly treated saturation
+    diagnostics as fractions of total water mass. Derive liquid water as
+    total water minus ice to preserve the native water budget (#882, #883)
+  * Preserve native ocean masks, zero frozen water and the permanent-ice
+    diagnostic convention. Attach physical depth bounds to both layered
+    products and validate input grids, layers and physically valid masses.
+    ``mrsll`` now requires STASH s08i230 instead of s08i229 (#883)
+
+* **Monthly snow cover**:
+
+  * Estimate ACCESS-ESM1.6 CMIP7 monthly ``snc`` from the percentage of days
+    with positive daily grid-cell snow amount, rather than testing monthly
+    tile snow amounts. Brief snow events no longer imply snow cover for the
+    whole month. Preserve the land mask and coastal percentages (#323, #884)
+  * Discover the daily snow inputs for this CMIP7 recipe and require complete
+    daily months. Propagate missing days, retain the calendar and write
+    monthly midpoint times and bounds. Record the method in the output
+    comment: grid-cell snow presence is a proxy and cannot resolve partial
+    cover within the land portion of a cell (#884)
+
+* **Sea-ice coordinates and grid metadata**:
+
+  * Correct CICE B-grid corner coordinates and bounds for ACCESS-ESM1.5/1.6
+    velocity and stress fields, replacing the mixed corner-longitude and
+    tracer-latitude geometry. Resolve ``sidivvel`` at tracer centres and
+    ``sidmasstranx``/``sidmasstrany`` at east/north faces using paired
+    coordinates and bounds from the same supergrid position. The corrections
+    change geometry without changing the physical field values (#886, #888)
+  * Use recipe-defined grid positions when native CICE coordinate labels
+    are misleading. Keep CMIP7 corner and tracer grid labels distinct,
+    reject explicit labels known to describe a different position, and
+    avoid inheriting corner/tracer labels or default area measures for face
+    output. Unconfigured face grids retain ``g999`` for local output and
+    require appropriate registered labels before publication (#888)
+
+* **Previously generated output**:
+
+  * Regenerate affected ACCESS-ESM1.6 ``mrfso``, ``mrsfl``, ``mrsll`` and
+    CMIP7 monthly ``snc`` output. Regenerate sea-ice output affected by the
+    mixed coordinates, including ``siu``, ``siv``, ``sistrxdtop``,
+    ``sistrydtop``, ``sistrxubot``, ``sistryubot``, ``sidivvel``,
+    ``sidmasstranx`` and ``sidmasstrany``. Register and configure the face
+    grids before republishing transports
+  * These code corrections do not complete the separate published-data
+    errata, replacement validation and production reprocessing work
+
+* **Vocabularies and compliance checking**:
+
+  * Update bundled CMIP7 CMOR tables to ``c42acccd`` (#881)
+  * Update the Pixi environment's WCRP compliance checker to ``2.4.0`` (#889)
 
 moppy-v1.9.2 (2026-11-30)
 -------------------------
