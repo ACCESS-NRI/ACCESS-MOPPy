@@ -1,11 +1,16 @@
 from unittest.mock import Mock, patch
 
+import netCDF4
 import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
 
+from access_moppy import ACCESS_ESM_CMORiser
+from access_moppy.ocean_supergrid import Supergrid
 from access_moppy.sea_ice import SeaIce_CMORiser
+from access_moppy.utilities import load_model_info
+from tests.mocks.mock_data import create_mock_supergrid_dataset
 
 
 class TestSeaIceCMORiser:
@@ -191,6 +196,338 @@ class TestSeaIceCMORiser:
             assert "XLON XLAT" in msg
             assert "ice_thick" in msg
             assert "<missing>" in msg
+
+    @pytest.mark.unit
+    def test_infer_grid_type_prefers_the_output_and_uses_its_mapped_inputs(
+        self, mock_vocab, mock_mapping, tmp_path
+    ):
+        target = xr.DataArray(1, attrs={"coordinates": "TLON TLAT time"})
+        source = xr.DataArray(1, attrs={"coordinates": "ulon ulat time"})
+        unrelated = xr.DataArray(1, attrs={"coordinates": "VLON VLAT time"})
+        with patch("access_moppy.sea_ice.Supergrid"):
+            cmoriser = SeaIce_CMORiser(
+                input_paths=["test.nc"],
+                output_path=str(tmp_path),
+                compound_name="SImon.siconc",
+                vocab=mock_vocab,
+                variable_mapping=mock_mapping,
+            )
+        cmoriser.ds = xr.Dataset(
+            {"unrelated": unrelated, "ice_conc": source, "siconc": target}
+        )
+
+        assert cmoriser.infer_grid_type() == ("T", None)
+        cmoriser.ds["siconc"].attrs.clear()
+        assert cmoriser.infer_grid_type() == ("U", None)
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize(
+        ("variable", "branding", "units", "grid_type", "source_coords", "version"),
+        [
+            ("siu", "tavg-u-hxy-si", "m s-1", "U", "ULON ULAT", "CMIP7"),
+            ("siv", "tavg-u-hxy-si", "m s-1", "U", "ULON ULAT", "CMIP7"),
+            ("sistrxdtop", "tavg-u-hxy-si", "N m-2", "U", "ULON ULAT", "CMIP7"),
+            ("sistrydtop", "tavg-u-hxy-si", "N m-2", "U", "ULON ULAT", "CMIP7"),
+            ("sistrxubot", "tavg-u-hxy-si", "N m-2", "U", "ULON ULAT", "CMIP7"),
+            ("sistryubot", "tavg-u-hxy-si", "N m-2", "U", "ULON ULAT", "CMIP7"),
+            ("sispeed", "tavg-u-hxy-si", "m s-1", "U", "ULON ULAT", "CMIP7"),
+            ("siconc", "tavg-u-hxy-u", "%", "T", "TLON TLAT", "CMIP7"),
+            ("sidivvel", "tpt-u-hxy-si", "s-1", "T", "ULON ULAT", "CMIP7"),
+            ("sidivvel", "tpt-u-hxy-si", "s-1", "T", "TLON TLAT", "CMIP7"),
+            (
+                "sidmasstranx",
+                "tavg-u-hxy-u",
+                "kg s-1",
+                "east_face",
+                "ULON ULAT",
+                "CMIP7",
+            ),
+            (
+                "sidmasstranx",
+                "tavg-u-hxy-u",
+                "kg s-1",
+                "east_face",
+                "ELON ELAT",
+                "CMIP7",
+            ),
+            (
+                "sidmasstrany",
+                "tavg-u-hxy-u",
+                "kg s-1",
+                "north_face",
+                "ULON ULAT",
+                "CMIP7",
+            ),
+            (
+                "sidmasstrany",
+                "tavg-u-hxy-u",
+                "kg s-1",
+                "north_face",
+                "NLON NLAT",
+                "CMIP7",
+            ),
+            ("sidivvel", "", "s-1", "T", "ULON ULAT", "CMIP6"),
+            ("sidmasstranx", "", "kg s-1", "east_face", "ULON ULAT", "CMIP6"),
+            ("sidmasstrany", "", "kg s-1", "north_face", "ULON ULAT", "CMIP6"),
+        ],
+    )
+    def test_writes_physical_cice_grid_centres_and_bounds(
+        self,
+        tmp_path,
+        monkeypatch,
+        parent_experiment_config,
+        variable,
+        branding,
+        units,
+        grid_type,
+        source_coords,
+        version,
+    ):
+        # Distort both components so pairing tracer and corner coordinates
+        # cannot accidentally reproduce the actual face coordinates.
+        j, i = np.indices((5, 7))
+        distortion = np.array([0, 1, 3, 2, -3, -1, 0])
+        raw_longitude = 60 * i + j * (3 + distortion)
+        raw_latitude = -70 + 32 * j + (j + 1) * distortion / 4
+        supergrid = xr.Dataset(
+            {
+                "x": (("nyp", "nxp"), raw_longitude),
+                "y": (("nyp", "nxp"), raw_latitude),
+            }
+        )
+        grid_path = tmp_path / "supergrid.nc"
+        supergrid.to_netcdf(grid_path)
+        monkeypatch.setattr(Supergrid, "get_supergrid_path", lambda *_: grid_path)
+
+        offsets = {"T": (1, 1), "U": (2, 2), "east_face": (1, 2), "north_face": (2, 1)}
+        latitude_offset, longitude_offset = offsets[grid_type]
+        centre_rows = 2 * np.arange(2) + latitude_offset
+        centre_cols = 2 * np.arange(3) + longitude_offset
+        # Expected vertices index the raw supergrid, including the right seam,
+        # the reflected row over the northern fold, and their intersection.
+        centres = np.ix_(centre_rows, centre_cols)
+        vertices = np.empty((2, 3, 4, 2), dtype=int)
+        for row, col in np.ndindex(2, 3):
+            j_centre, i_centre = centre_rows[row], centre_cols[col]
+            for vertex, (dj, di) in enumerate(((-1, -1), (-1, 1), (1, 1), (1, -1))):
+                j_vertex, i_vertex = j_centre + dj, i_centre + di
+                if i_vertex == 7:
+                    i_vertex = 1
+                if j_vertex == 5:
+                    j_vertex, i_vertex = 3, 6 - i_vertex
+                vertices[row, col, vertex] = j_vertex, i_vertex
+        vertex_rows, vertex_cols = vertices[..., 0], vertices[..., 1]
+
+        dims = ("nj", "ni")
+        values = np.array([[[0.0, np.nan, 0.5], [0.125, 0.25, 1.0]]], dtype=np.float32)
+        if variable == "sidivvel":
+            values *= np.float32(1e-6)
+        native = xr.Dataset(
+            {
+                variable: (
+                    ("time", *dims),
+                    values,
+                    {
+                        "units": units,
+                        "coordinates": f"{source_coords} time",
+                        "cell_measures": "area: uarea",
+                    },
+                ),
+                "time_bounds": (("time", "d2"), [[0.0, 31.0]]),
+            },
+            coords={
+                "time": (
+                    "time",
+                    [15.5],
+                    {
+                        "units": "days since 1850-01-01 00:00:00",
+                        "calendar": "proleptic_gregorian",
+                        "bounds": "time_bounds",
+                    },
+                )
+            },
+        )
+        for prefix, position in (
+            ("T", "T"),
+            ("U", "U"),
+            ("E", "east_face"),
+            ("N", "north_face"),
+        ):
+            row, col = offsets[position]
+            native[f"{prefix}LON"] = (dims, raw_longitude[row::2, col::2])
+            native[f"{prefix}LAT"] = (dims, raw_latitude[row::2, col::2])
+        native_path = tmp_path / "cice.nc"
+        native.to_netcdf(native_path)
+
+        cmip7 = version == "CMIP7"
+        source_id = "ACCESS-ESM1-6" if cmip7 else "ACCESS-ESM1-5"
+        compound = (
+            f"seaIce.{variable}.{branding}.mon.glb" if cmip7 else f"SImon.{variable}"
+        )
+        is_face = grid_type.endswith("_face")
+        configured_east_face = source_coords == "ELON ELAT"
+        with ACCESS_ESM_CMORiser(
+            input_data=native_path,
+            output_path=tmp_path / "output",
+            compound_name=compound,
+            cmip_version=version,
+            source_id=source_id,
+            experiment_id="historical",
+            variant_label="r1i1p1f1",
+            parent_info={
+                **parent_experiment_config,
+                "parent_source_id": source_id,
+                "parent_mip_era": version,
+            },
+            write_prefetch=1,
+        ) as driver:
+            if is_face:
+                # A default tracer area or a corner area cannot describe these
+                # cells. Without a face-specific measure, neither may leak.
+                driver.cmoriser.cell_measures_overrides = {
+                    "sea_ice": {"default": "area: areacello", "U": "area: areacellu"}
+                }
+            if configured_east_face:
+                driver.cmoriser.cmip7_grid_labels["sea_ice"]["east_face"] = "g901"
+                driver.cmoriser.cell_measures_overrides["sea_ice"]["east_face"] = (
+                    "area: face_area"
+                )
+            driver.run(write_output=True)
+            assert driver.cmoriser.grid_type == grid_type
+            (output,) = driver.cmoriser.written_files
+
+        with netCDF4.Dataset(output) as written:
+            grid_labels = {
+                "U": "g116",
+                "T": "g118",
+                "east_face": "g901" if configured_east_face else "g999",
+                "north_face": "g999",
+            }
+            assert written.grid_label == (grid_labels[grid_type] if cmip7 else "gn")
+            if grid_type == "T":
+                assert written[variable].cell_measures == "area: areacello"
+                assert "areacello" in written.external_variables.split()
+            if is_face:
+                assert grid_type.replace("_", " ") in written.grid
+            if configured_east_face:
+                assert written[variable].cell_measures == "area: face_area"
+                assert written.external_variables == "face_area"
+            elif is_face:
+                assert "cell_measures" not in written[variable].ncattrs()
+                assert not getattr(written, "external_variables", None)
+            assert written[variable].coordinates == "latitude longitude"
+            np.testing.assert_array_equal(
+                written["longitude"][:], raw_longitude[centres] % 360
+            )
+            np.testing.assert_array_equal(written["latitude"][:], raw_latitude[centres])
+            for axis, expected in (
+                ("longitude", raw_longitude[vertex_rows, vertex_cols] % 360),
+                ("latitude", raw_latitude[vertex_rows, vertex_cols]),
+            ):
+                assert written[axis].bounds == f"vertices_{axis}"
+                np.testing.assert_array_equal(written[f"vertices_{axis}"][:], expected)
+            assert written[variable].dimensions == ("time", "j", "i")
+            np.testing.assert_array_equal(written[variable][:].filled(np.nan), values)
+            np.testing.assert_array_equal(written["time"][:], native.time.values)
+            np.testing.assert_array_equal(
+                written["time_bnds"][:], native.time_bounds.values
+            )
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize(
+        ("variable", "requested_label", "written_label"),
+        [
+            ("sidmasstranx", "g116", None),
+            ("sidmasstranx", "g118", None),
+            ("sidmasstrany", "g116", None),
+            ("sidmasstrany", "g118", None),
+            ("sidivvel", "g116", None),
+            ("siu", "g118", None),
+            ("sidmasstranx", None, "g999"),
+            ("sidivvel", "g118", "g118"),
+            ("siu", "g116", "g116"),
+            ("sidmasstranx", "g901", "g901"),
+            ("sidmasstranx", "g902", "g902"),
+        ],
+    )
+    def test_explicit_cmip7_grid_labels_match_cice_grid_position(
+        self,
+        tmp_path,
+        monkeypatch,
+        parent_experiment_config,
+        variable,
+        requested_label,
+        written_label,
+    ):
+        grid_path = tmp_path / "supergrid.nc"
+        create_mock_supergrid_dataset(ny=2, nx=3).to_netcdf(grid_path)
+        monkeypatch.setattr(Supergrid, "get_supergrid_path", lambda *_: grid_path)
+        source_id = "ACCESS-ESM1-6"
+        if requested_label == "g901":
+            model_info = load_model_info(source_id)
+            model_info["cmip7_grid_labels"]["sea_ice"]["east_face"] = "g901"
+            monkeypatch.setattr(
+                "access_moppy.driver.load_model_info", lambda _: model_info
+            )
+
+        branding, units = {
+            "sidmasstranx": ("tavg-u-hxy-u", "kg s-1"),
+            "sidmasstrany": ("tavg-u-hxy-u", "kg s-1"),
+            "sidivvel": ("tpt-u-hxy-si", "s-1"),
+            "siu": ("tavg-u-hxy-si", "m s-1"),
+        }[variable]
+        source = xr.Dataset(
+            {
+                variable: (
+                    ("time", "nj", "ni"),
+                    np.zeros((1, 2, 3), dtype=np.float32),
+                    {"units": units, "coordinates": "ULON ULAT time"},
+                ),
+                "time_bounds": (("time", "d2"), [[0.0, 31.0]]),
+            },
+            coords={
+                "time": (
+                    "time",
+                    [15.5],
+                    {
+                        "units": "days since 1850-01-01 00:00:00",
+                        "calendar": "proleptic_gregorian",
+                        "bounds": "time_bounds",
+                    },
+                )
+            },
+        )
+        source_path = tmp_path / "cice.nc"
+        source.to_netcdf(source_path)
+        output_path = tmp_path / "output"
+        with ACCESS_ESM_CMORiser(
+            input_data=source_path,
+            output_path=output_path,
+            compound_name=f"seaIce.{variable}.{branding}.mon.glb",
+            cmip_version="CMIP7",
+            source_id=source_id,
+            experiment_id="historical",
+            variant_label="r1i1p1f1",
+            grid_label=requested_label,
+            parent_info={
+                **parent_experiment_config,
+                "parent_source_id": source_id,
+                "parent_mip_era": "CMIP7",
+            },
+            write_prefetch=1,
+        ) as driver:
+            if written_label is None:
+                with pytest.raises(
+                    ValueError, match=rf"grid_label='{requested_label}'.*{variable}"
+                ):
+                    driver.run(write_output=True)
+                assert not list(output_path.rglob("*.nc"))
+            else:
+                driver.run(write_output=True)
+                (output,) = driver.cmoriser.written_files
+                assert f"_{written_label}_" in output.name
+                with netCDF4.Dataset(output) as written:
+                    assert written.grid_label == written_label
 
     @pytest.mark.unit
     def test_get_dim_rename_unsupported_source_id_mentions_access_prefix(

@@ -12,10 +12,12 @@ from access_moppy.vocabulary_processors import (
     apply_cell_measures_override,
 )
 
+_FACE_SUPERGRID_POSITIONS = {"east_face": "U", "north_face": "V"}
+
 
 class SeaIce_CMORiser(Ocean_CMORiser):
     """
-    CMORiser subclass for sea-ice variables that infers grid type from coordinate attributes.
+    CMORiser subclass for sea-ice variables that resolves their physical grid position.
 
     Sea-ice models often specify grid coordinates as variable attributes rather than
     dimension coordinates (e.g., coordinates="ULON ULAT" for U-grid variables).
@@ -41,6 +43,7 @@ class SeaIce_CMORiser(Ocean_CMORiser):
         split_years="auto",
         enable_qc_plots: bool = False,
         cmip7_grid_labels: Optional[Dict[str, Any]] = None,
+        grid_label_explicit: bool = False,
         cell_measures_overrides: Optional[Dict[str, Any]] = None,
         # Backward compatibility
         input_paths: Optional[Union[str, List[str]]] = None,
@@ -78,32 +81,33 @@ class SeaIce_CMORiser(Ocean_CMORiser):
         self.symmetric = None
         self.arakawa = "B"  # Sea-ice typically uses B-grid
         self._cmip7_component = "sea_ice"
+        self.grid_label_explicit = grid_label_explicit
 
     def infer_grid_type(self):
         """
-        Infer the grid type from coordinate attributes in sea-ice variables.
+        Use the model mapping's grid type, or infer it from CICE coordinates.
 
         Sea-ice models often store coordinate information in variable attributes:
         - coordinates="TLON TLAT" indicates T-grid
-        - coordinates="ULON ULAT" indicates U-grid
+        - coordinates="ULON ULAT" indicates the CICE U-grid (B-grid corner)
         - coordinates="VLON VLAT" indicates V-grid
-
-        Falls back to standard coordinate-based detection if attribute method fails.
         """
-        # First check variable coordinate attributes (sea-ice specific)
-        for var_name, var in self.ds.data_vars.items():
-            if hasattr(var, "attrs") and "coordinates" in var.attrs:
-                coord_attr = var.attrs["coordinates"]
-                if isinstance(coord_attr, str):
-                    coord_attr = coord_attr.upper()  # Handle case variations
+        # CICE's history file labels some derived diagnostics with ULON/ULAT
+        # even where their calculations use tracer centres or faces.
+        variable_mapping = self.mapping[self.cmor_name]
+        if "grid_type" in variable_mapping:
+            return variable_mapping["grid_type"], None
 
-                    # Check for sea-ice coordinate patterns
-                    if "ULON" in coord_attr and "ULAT" in coord_attr:
-                        return "U", None
-                    elif "TLON" in coord_attr and "TLAT" in coord_attr:
-                        return "T", None
-                    elif "VLON" in coord_attr and "VLAT" in coord_attr:
-                        return "V", None
+        for name in (self.cmor_name, *variable_mapping["model_variables"]):
+            if name not in self.ds.data_vars:
+                continue
+            coordinates = self.ds[name].attrs.get("coordinates")
+            if not isinstance(coordinates, str):
+                continue
+            coordinate_names = set(coordinates.upper().split())
+            for grid_type in ("U", "T", "V"):
+                if {f"{grid_type}LON", f"{grid_type}LAT"} <= coordinate_names:
+                    return grid_type, None
 
         coord_attrs_found = {
             v: self.ds[v].attrs.get("coordinates", "<missing>")
@@ -298,28 +302,54 @@ class SeaIce_CMORiser(Ocean_CMORiser):
                 *transpose_order
             )
 
+    def _update_cmip7_grid_label(self, has_spatial_dims: bool) -> None:
+        """Resolve automatic labels and reject contradictions in explicit labels."""
+        if self.cmip7_grid_labels is None:
+            return
+
+        grid_labels = self.cmip7_grid_labels.get(self._cmip7_component, {})
+        expected = grid_labels.get(self.grid_type)
+        if not self.grid_label_explicit:
+            if self.grid_type not in _FACE_SUPERGRID_POSITIONS:
+                expected = expected or grid_labels.get("default")
+            self.vocab.grid_label = expected or self.vocab.grid_label
+            return
+
+        requested = self.vocab.grid_label
+        if not has_spatial_dims or requested == expected:
+            return
+        known_positions = [
+            position
+            for position, label in grid_labels.items()
+            if position != "default" and label == requested
+        ]
+        if known_positions:
+            raise ValueError(
+                f"grid_label='{requested}' is configured for sea-ice positions "
+                f"{', '.join(known_positions)} in {self.vocab.source_id}. "
+                f"'{self.cmor_name}' uses sea-ice position '{self.grid_type}'."
+            )
+
     def update_attributes(self):
         """Update attributes for sea-ice variables."""
         grid_type = self.grid_type
         arakawa = self.arakawa
         symmetric = self.symmetric
+        face_position = _FACE_SUPERGRID_POSITIONS.get(grid_type)
 
-        if self.cmip7_grid_labels is not None:
-            grid_labels = self.cmip7_grid_labels.get(self._cmip7_component, {})
-            self.vocab.grid_label = (
-                grid_labels.get(grid_type)
-                or grid_labels.get("default")
-                or self.vocab.grid_label
-            )
+        # Hemispheric totals and line diagnostics have no 2-D grid (CF §5).
+        has_spatial_dims = bool(set(self.ds[self.cmor_name].dims) & {"i", "j"})
+        self._update_cmip7_grid_label(has_spatial_dims)
 
         # Answer a "--MODEL" cell_measures with the measure this model
         # publishes for the point the field sits on (siu/siv and the drift
         # stresses sit on the B-grid corner), when the config names one.
         if self.cell_measures_overrides is not None:
             measures = self.cell_measures_overrides.get(self._cmip7_component, {})
-            apply_cell_measures_override(
-                self.vocab, measures.get(grid_type) or measures.get("default")
-            )
+            measure = measures.get(grid_type)
+            if not face_position:
+                measure = measure or measures.get("default")
+            apply_cell_measures_override(self.vocab, measure)
         # A placeholder the config left unanswered must not reach the file
         # (CMOR's own behaviour). Popping it from the table entry above isn't
         # enough on its own: the variable can still carry CICE's native
@@ -332,13 +362,17 @@ class SeaIce_CMORiser(Ocean_CMORiser):
         ):
             self.ds[self.cmor_name].attrs.pop("cell_measures", None)
 
-        # Hemispheric totals (siarean, siextents, ...) are time series with no
-        # spatial (i/j) dimensions and must not carry 2-D grid coordinates
-        # (CF §5: auxiliary coordinate dims must be a subset of the variable's).
-        has_spatial_dims = bool(set(self.ds[self.cmor_name].dims) & {"i", "j"})
-
         if has_spatial_dims:
-            self.grid_info = self.supergrid.extract_grid(grid_type, arakawa, symmetric)
+            if face_position:
+                # C-grid extraction has both geographic coordinates at the
+                # face. Its asymmetric layout keeps the east and north points.
+                self.grid_info = self.supergrid.extract_grid(face_position, "C", False)
+            else:
+                # For CICE U fields, C is the B-grid corner geometry.
+                position = "C" if arakawa == "B" and grid_type == "U" else grid_type
+                self.grid_info = self.supergrid.extract_grid(
+                    position, arakawa, symmetric
+                )
             self.ds = self.ds.assign_coords(
                 {
                     "i": self.grid_info["i"],
@@ -419,6 +453,11 @@ class SeaIce_CMORiser(Ocean_CMORiser):
             for k, v in self.vocab.get_required_global_attributes().items()
             if v not in (None, "")
         }
+        if face_position and has_spatial_dims:
+            location = grid_type.replace("_", " ")
+            self.ds.attrs["grid"] = (
+                f"Native sea-ice tripolar grid, {location} of tracer cells"
+            )
 
         if "nv" in self.ds.dims:
             self.ds = self.ds.rename_dims({"nv": "bnds"}).rename_vars({"nv": "bnds"})

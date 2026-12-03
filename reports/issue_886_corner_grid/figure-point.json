@@ -1,0 +1,46 @@
+{
+  "native_path": "/g/data/p73/archive/CMIP7/ACCESS-ESM1-6/production/Ndep2-PI-CNP-concentrations/output000/ice/iceh-1monthly-mean_0101-01.nc",
+  "published_path": "/g/data/im55/publications/MIP-DRS7/CMIP7/CMIP/ACCESS-Consortium/ACCESS-ESM1-6/piControl/r1i1p1f1/glb/mon/siu/tavg-u-hxy-si/g116/v20261001/siu_tavg-u-hxy-si_mon_glb_g116_ACCESS-ESM1-6_piControl_r1i1p1f1_010101-010912.nc",
+  "published_tracking_id": "hdl:21.14107/f977acab-b671-431b-8666-79b915ffb0c9",
+  "variable": "siu",
+  "time": "0101-01",
+  "indices": {
+    "j": 34,
+    "i": 309
+  },
+  "value": -0.03517528623342514,
+  "native_value": -0.03517528623342514,
+  "units": "m s-1",
+  "native_ulon": 30.0,
+  "native_ulat": -65.3194808959961,
+  "native_tlon": 29.5,
+  "native_tlat": -65.60432434082031,
+  "published_lon": 30.0,
+  "published_lat": -65.60432451496254,
+  "published_lon_vertices": [
+    29.5,
+    30.5,
+    30.5,
+    29.5
+  ],
+  "published_lat_vertices": [
+    -65.88166483095814,
+    -65.88166483095814,
+    -65.31948051864056,
+    -65.31948051864056
+  ],
+  "supergrid_corner_lon": 30.0,
+  "supergrid_corner_lat": -65.31948051864056,
+  "expected_lon_vertices": [
+    29.5,
+    30.5,
+    30.5,
+    29.5
+  ],
+  "expected_lat_vertices": [
+    -65.60432451496254,
+    -65.60432451496254,
+    -65.03463652231858,
+    -65.03463652231858
+  ]
+}

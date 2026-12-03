@@ -1,0 +1,124 @@
+{
+  "reference": "/g/data/xp65/public/apps/access_moppy_data/grids/mom1deg.nc",
+  "reference_sha256": "30ca961a460fb67a8a83b6bd912f6b67a0b94f386d92ddfb1b79d7c021d7f8ee",
+  "method": "Both geographic coordinates sampled at the same supergrid location: T=(odd,odd), corner=(even,even), east=(odd,even), north=(even,odd).",
+  "files": [
+    {
+      "variable": "sidivvel",
+      "target": "T",
+      "path": "/g/data/im55/publications/MIP-DRS7/CMIP7/C4MIP/ACCESS-Consortium/ACCESS-ESM1-6/1pctCO2-bgc/r1i1p1f1/glb/mon/sidivvel/tpt-u-hxy-si/g116/v20261119/sidivvel_tpt-u-hxy-si_mon_glb_g116_ACCESS-ESM1-6_1pctCO2-bgc_r1i1p1f1_020101-020912.nc",
+      "tracking_id": "hdl:21.14107/d1543dd2-c873-41e8-97cb-0e5858f64cd9",
+      "point": {
+        "j": 280,
+        "i": 280,
+        "valid": true,
+        "value": -6.1232410253353464e-09,
+        "units": "s-1",
+        "published_lon_lat": [
+          7.754277394312453,
+          80.89888068533386
+        ],
+        "physical_lon_lat": [
+          6.649586391976683,
+          80.89888068533386
+        ],
+        "suggested_in_comment_lon_lat": [
+          6.649586391976683,
+          80.89888068533386
+        ]
+      },
+      "max_published_errors_degrees": {
+        "longitude": 116.17693146066472,
+        "latitude": 0.0,
+        "vertices_longitude": 116.17693146066472,
+        "vertices_latitude": 0.0
+      },
+      "max_comment_suggested_errors_degrees": {
+        "longitude": 0.0,
+        "latitude": 0.0,
+        "vertices_longitude": 0.0,
+        "vertices_latitude": 0.0
+      },
+      "first_slice_nonzero_cells": 16776,
+      "first_slice_nonzero_cells_mislocated_by_comment_suggestion": 0
+    },
+    {
+      "variable": "sidmasstranx",
+      "target": "east",
+      "path": "/g/data/im55/publications/MIP-DRS7/CMIP7/C4MIP/ACCESS-Consortium/ACCESS-ESM1-6/1pctCO2-bgc/r1i1p1f1/glb/mon/sidmasstranx/tavg-u-hxy-u/g116/v20261119/sidmasstranx_tavg-u-hxy-u_mon_glb_g116_ACCESS-ESM1-6_1pctCO2-bgc_r1i1p1f1_020101-020912.nc",
+      "tracking_id": "hdl:21.14107/511b9ed3-a7ea-4d0f-a33e-47d42e2cf22d",
+      "point": {
+        "j": 280,
+        "i": 280,
+        "valid": true,
+        "value": -1591041.75,
+        "units": "kg s-1",
+        "published_lon_lat": [
+          7.754277394312453,
+          80.89888068533386
+        ],
+        "physical_lon_lat": [
+          7.413728706121489,
+          80.8702874063539
+        ],
+        "suggested_in_comment_lon_lat": [
+          7.7542773943124645,
+          80.89888068533386
+        ]
+      },
+      "max_published_errors_degrees": {
+        "longitude": 90.0,
+        "latitude": 0.21044484864479784,
+        "vertices_longitude": 63.82306853933528,
+        "vertices_latitude": 0.21047789126322414
+      },
+      "max_comment_suggested_errors_degrees": {
+        "longitude": 90.0,
+        "latitude": 0.21044484864479784,
+        "vertices_longitude": 63.82306853933528,
+        "vertices_latitude": 0.21047789126322414
+      },
+      "first_slice_nonzero_cells": 17580,
+      "first_slice_nonzero_cells_mislocated_by_comment_suggestion": 8326
+    },
+    {
+      "variable": "sidmasstrany",
+      "target": "north",
+      "path": "/g/data/im55/publications/MIP-DRS7/CMIP7/C4MIP/ACCESS-Consortium/ACCESS-ESM1-6/1pctCO2-bgc/r1i1p1f1/glb/mon/sidmasstrany/tavg-u-hxy-u/g116/v20261119/sidmasstrany_tavg-u-hxy-u_mon_glb_g116_ACCESS-ESM1-6_1pctCO2-bgc_r1i1p1f1_020101-020912.nc",
+      "tracking_id": "hdl:21.14107/313ca555-3a6f-4106-a68a-19c37e210353",
+      "point": {
+        "j": 280,
+        "i": 280,
+        "valid": true,
+        "value": -1129666.375,
+        "units": "kg s-1",
+        "published_lon_lat": [
+          7.754277394312453,
+          80.89888068533386
+        ],
+        "physical_lon_lat": [
+          6.977010372178949,
+          81.1169769394913
+        ],
+        "suggested_in_comment_lon_lat": [
+          6.649586391976683,
+          81.08762621954521
+        ]
+      },
+      "max_published_errors_degrees": {
+        "longitude": 180.0,
+        "latitude": 0.5000000030000145,
+        "vertices_longitude": 26.176931460664775,
+        "vertices_latitude": 0.5000000030000145
+      },
+      "max_comment_suggested_errors_degrees": {
+        "longitude": 63.82306853933528,
+        "latitude": 0.21047789126322414,
+        "vertices_longitude": 90.0,
+        "vertices_latitude": 0.21044484864479784
+      },
+      "first_slice_nonzero_cells": 17510,
+      "first_slice_nonzero_cells_mislocated_by_comment_suggestion": 8437
+    }
+  ]
+}
