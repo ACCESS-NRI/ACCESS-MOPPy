@@ -148,7 +148,7 @@ def main():
                 try:
                     input_files = [str(f) for f in discover_files(
                         input_folder, discovery_name, model_id=model_id,
-                        start_year=start_year, end_year=end_year,
+                        start_year=start_year, end_year=end_year, cmip_version=cmip_version,
                     )]
                 except FileDiscoveryError as exc:
                     raise ValueError(
@@ -161,7 +161,7 @@ def main():
                 from access_moppy.file_discovery import _diagnose_no_files
                 diag = _diagnose_no_files(
                     Path(input_folder), discovery_name, model_id,
-                    start_year=start_year, end_year=end_year,
+                    start_year=start_year, end_year=end_year, cmip_version=cmip_version,
                 )
                 raise ValueError(f"No files found for variable '{variable}'. {diag}")
 
@@ -169,8 +169,9 @@ def main():
                 # A calculation whose values at one time depend on input from
                 # other times (zostoga's reference state) would change if it
                 # restarted from a later year, so it reprocesses in full.
-                from access_moppy.utilities import load_variable_entry
-                resume_entry = load_variable_entry(discovery_name.split('.')[1], model_id) or {}
+                from access_moppy.utilities import load_model_mappings
+                mapped_name = discovery_name.split('.', 1)[-1]
+                resume_entry = load_model_mappings(discovery_name, model_id, cmip_version=cmip_version).get(mapped_name, {})
                 if (resume_entry.get('calculation') or {}).get('resumable') is False:
                     resume = False
                     print(
@@ -230,7 +231,7 @@ def main():
                 )
             else:
                 _, mapped_name = discovery_name.split('.', 1)
-                mapping_entry = load_model_mappings(discovery_name, model_id).get(mapped_name, {})
+                mapping_entry = load_model_mappings(discovery_name, model_id, cmip_version=cmip_version).get(mapped_name, {})
                 calculation = mapping_entry.get('calculation') or {}
                 calculation_type = calculation.get('type')
                 # Formula mappings may opt in when their operation is local in

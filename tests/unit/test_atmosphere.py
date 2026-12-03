@@ -26,6 +26,7 @@ from access_moppy.atmosphere import Atmosphere_CMORiser
 from access_moppy.base import CMORiser
 from access_moppy.derivations.calc_atmos import PLEV19_PA
 from access_moppy.derivations.calc_land import calc_tsl
+from access_moppy.driver import ACCESS_ESM_CMORiser
 from access_moppy.utilities import get_bundled_resource_path, load_model_mappings
 from access_moppy.vocabulary_processors import CMIP6Vocabulary
 
@@ -81,6 +82,59 @@ def _make_cmoriser(
         enable_compression=False,
     )
     return cmoriser
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("calendar", "ndays"), [("proleptic_gregorian", 29), ("360_day", 30)]
+)
+def test_monthly_snow_cover_cmorisation_preserves_method_and_calendar(
+    calendar, ndays, tmp_path, parent_experiment_config
+):
+    time = xr.date_range("1952-02-01T12:00:00", periods=ndays, calendar=calendar)
+    snow = np.zeros((ndays, 2, 2))
+    snow[0, 0] = [3, 12]
+    daily = xr.Dataset(
+        {
+            "fld_s00i023": (("time", "lat", "lon"), snow),
+            "fld_s03i317": (("pseudo_level", "lat", "lon"), [[[1, 0.4], [0, 1]]]),
+        },
+        coords={"time": time, "lat": [-0.625, 0.625], "lon": [0.0, 1.875]},
+    )
+    daily.time.encoding.update(units="days since 1952-02-01", calendar=calendar)
+    parent_info = {
+        **parent_experiment_config,
+        "parent_source_id": "ACCESS-ESM1-6",
+        "parent_mip_era": "CMIP7",
+    }
+
+    with ACCESS_ESM_CMORiser(
+        input_data=daily,
+        compound_name="LImon.snc",
+        cmip_version="CMIP7",
+        source_id="ACCESS-ESM1-6",
+        experiment_id="historical",
+        variant_label="r1i1p1f1",
+        parent_info=parent_info,
+        output_path=tmp_path,
+        validate_frequency=False,
+        enable_resampling=True,
+    ) as cmoriser:
+        cmoriser.run()
+        monthly = cmoriser.ds
+
+    assert monthly.time.dt.calendar == calendar
+    assert monthly.time_bnds.dt.strftime("%Y-%m-%d").values.tolist() == [
+        ["1952-02-01", "1952-03-01"]
+    ]
+    assert "percentage of days" in monthly.snc.attrs["comment"]
+    assert "fld_s00i023" in monthly.snc.attrs["comment"]
+    assert monthly.snc.attrs["units"] == "%"
+    assert "area: mean where land" in monthly.snc.attrs["cell_methods"]
+    np.testing.assert_allclose(
+        monthly.snc.values,
+        [[[100 / ndays, 100 / ndays], [monthly.snc.attrs["_FillValue"], 0]]],
+    )
 
 
 @pytest.mark.unit

@@ -305,6 +305,35 @@ class TestDiscoverFiles:
             "access-esm1p6.um7p3.2d.fld_s03i236.1mon.mean.1851.nc",
         ]
 
+    def test_snc_selects_discovery_stream_for_cmip_version(self, tmp_path):
+        monthly = "aiihca.pa-185001_mon.nc"
+        daily = "aiihca.pe-185001_dai.nc"
+        split = "access-esm1p6.um7p3.2d.{}.1day.mean.1851.nc"
+        archive = self._make_archive(
+            tmp_path,
+            [
+                ("output000/atmosphere/netCDF", monthly),
+                ("output000/atmosphere/netCDF", daily),
+                ("output001/atmosphere", split.format("fld_s00i023")),
+                ("output001/atmosphere", split.format("fld_s03i317")),
+                ("output001/atmosphere", split.format("fld_s08i236")),
+            ],
+        )
+        model = "ACCESS-ESM1-6"
+        cmip7_files = discover_files(archive, "LImon.snc", model, cmip_version="CMIP7")
+        assert [p.name for p in cmip7_files] == [
+            daily,
+            split.format("fld_s00i023"),
+            split.format("fld_s03i317"),
+        ]
+        assert (
+            discover_files(archive, "landIce.snc.tavg-u-hxy-lnd.mon.glb", model)
+            == cmip7_files
+        )
+        assert [p.name for p in discover_files(archive, "LImon.snc", model)] == [
+            monthly
+        ]
+
     @pytest.mark.parametrize(
         "cmor_name, model_var",
         [("tasmax", "fld_s03i236_max"), ("tasmin", "fld_s03i236_min")],
@@ -629,6 +658,14 @@ class TestDiscoverFiles:
     def test_invalid_compound_name_raises(self, tmp_path):
         with pytest.raises(ValueError, match="Invalid compound_name"):
             discover_files(tmp_path, "no_dot_here", model_id="ACCESS-ESM1-6")
+
+    def test_unknown_cmip7_branded_name_raises(self, tmp_path):
+        request = "landIce.unknown_diagnostic.tavg-u-hxy-lnd.mon.glb"
+        with pytest.raises(
+            FileDiscoveryError, match="Unknown CMIP7 compound name"
+        ) as error:
+            discover_files(tmp_path, request, model_id="ACCESS-ESM1-6")
+        assert request in str(error.value)
 
     def test_unknown_variable_raises(self, tmp_path):
         with pytest.raises(FileDiscoveryError, match="No supported mapping"):

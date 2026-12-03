@@ -179,6 +179,15 @@ def load_model_info(model_id: str) -> Dict:
     return {}
 
 
+def _mapping_for_cmip_version(entry: dict, cmip_version: str | None) -> dict:
+    """Apply version-specific recipe fields without changing the source entry."""
+    calculation = entry.get("calculation_overrides", {}).get(cmip_version)
+    if calculation is not None:
+        entry = {**entry, "calculation": calculation}
+    overrides = entry.get("mapping_overrides", {}).get(cmip_version)
+    return {**entry, **overrides} if overrides is not None else entry
+
+
 def load_model_mappings(
     compound_name: str, model_id: str, *, cmip_version: str | None = None
 ) -> Dict:
@@ -189,8 +198,7 @@ def load_model_mappings(
         compound_name: CMIP6 compound name or CMIP7 branded name.
         model_id: Model identifier (e.g., 'ACCESS-ESM1-6').
         cmip_version: Output vocabulary version. Inferred as CMIP7 for branded
-            names. Selects calculation_overrides when the averaging domain
-            changes between vocabulary versions but native inputs stay the same.
+            names. Selects version-specific mapping fields, including native inputs.
 
     Returns:
         Dictionary containing variable mappings for the requested compound name.
@@ -203,9 +211,7 @@ def load_model_mappings(
     _, cmor_name = compound_name.split(".")
     entry = load_variable_entry(compound_name, model_id)
     if entry is not None:
-        override = entry.get("calculation_overrides", {}).get(cmip_version)
-        if override is not None:
-            entry["calculation"] = override
+        entry = _mapping_for_cmip_version(entry, cmip_version)
 
     # If model file not found or variable not found, return empty dict
     return {cmor_name: entry} if entry is not None else {}

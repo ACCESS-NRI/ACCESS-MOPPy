@@ -33,6 +33,10 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Optional, Union
 
+from access_moppy.utilities import (
+    _get_cmip7_to_cmip6_mapping,
+    _mapping_for_cmip_version,
+)
 from access_moppy.utilities import _resolve_variable_entry as _find_variable_entry
 
 logger = logging.getLogger(__name__)
@@ -344,6 +348,8 @@ def _diagnose_no_files(
     model_id: str,
     start_year: Optional[int],
     end_year: Optional[int],
+    *,
+    cmip_version: str | None = None,
 ) -> str:
     """Return a human-readable explanation of why ``discover_files`` found nothing.
 
@@ -365,6 +371,7 @@ def _diagnose_no_files(
         return ""  # already handled by FileDiscoveryError before we reach this
 
     component, var_entry = found
+    var_entry = _mapping_for_cmip_version(var_entry, cmip_version)
     freq = _TABLE_TO_FREQ.get(table)
     if freq is None:
         return ""
@@ -373,6 +380,7 @@ def _diagnose_no_files(
         patterns = _build_patterns(var_entry, component, freq, file_discovery_cfg)
     except FileDiscoveryError:
         return ""
+    freq = var_entry.get("input_frequency", freq)
 
     # Glob without any year filter
     pre_filter: list[Path] = []
@@ -526,6 +534,8 @@ def discover_files(
     start_year: Union[int, str, None] = None,
     end_year: Union[int, str, None] = None,
     check_completeness: bool = False,
+    *,
+    cmip_version: str | None = None,
 ) -> list[Path]:
     """Discover raw model output files for a CMIP variable.
 
@@ -535,7 +545,7 @@ def discover_files(
         Root directory of the payu archive (contains ``output000/``,
         ``output001/``, …).
     compound_name:
-        CMIP compound name such as ``"Omon.tos"`` or ``"Amon.tas"``.
+        CMIP compound name such as ``"Omon.tos"`` or a CMIP7 branded name.
     model_id:
         ACCESS model identifier that selects the mapping JSON.
     start_year:
@@ -551,6 +561,9 @@ def discover_files(
         monthly (or yearly) files are absent according to filename parsing.
         Has no effect for fixed fields (``fx`` frequency).  Defaults to
         ``False`` to preserve existing behaviour.
+    cmip_version:
+        Output vocabulary version used to select version-specific inputs.
+        Inferred as CMIP7 for branded names.
 
     Returns
     -------
@@ -584,6 +597,13 @@ def discover_files(
     start_year = _parse_year_arg(start_year, "start_year")
     end_year = _parse_year_arg(end_year, "end_year")
 
+    if compound_name.count(".") > 1:
+        equivalent = _get_cmip7_to_cmip6_mapping(compound_name)
+        if equivalent is None:
+            raise FileDiscoveryError(f"Unknown CMIP7 compound name '{compound_name}'.")
+        compound_name = equivalent
+        cmip_version = cmip_version or "CMIP7"
+
     if "." not in compound_name:
         raise ValueError(
             f"Invalid compound_name '{compound_name}'. "
@@ -605,6 +625,7 @@ def discover_files(
             "Add a validated mapping for this table.variable product."
         )
     component, var_entry = found
+    var_entry = _mapping_for_cmip_version(var_entry, cmip_version)
 
     # Determine output frequency from the CMIP table name
     freq = _TABLE_TO_FREQ.get(table)
@@ -697,6 +718,8 @@ def discover_year_range(
     input_root: str | Path,
     compound_name: str,
     model_id: str,
+    *,
+    cmip_version: str | None = None,
 ) -> tuple[int, int] | None:
     """Return the ``(first_year, last_year)`` span of available raw output files.
 
@@ -709,9 +732,12 @@ def discover_year_range(
         Root directory of the payu archive (contains ``output000/``,
         ``output001/``, …).
     compound_name:
-        CMIP compound name such as ``"Omon.tos"`` or ``"Amon.tas"``.
+        CMIP compound name such as ``"Omon.tos"`` or a CMIP7 branded name.
     model_id:
         ACCESS model identifier that selects the mapping JSON.
+    cmip_version:
+        Output vocabulary version used to select version-specific inputs.
+        Inferred as CMIP7 for branded names.
 
     Returns
     -------
@@ -724,7 +750,9 @@ def discover_year_range(
         Same conditions as :func:`discover_files`.
     """
     # discover_files with no year filter — still filename-only, no file I/O
-    paths = discover_files(input_root, compound_name, model_id=model_id)
+    paths = discover_files(
+        input_root, compound_name, model_id=model_id, cmip_version=cmip_version
+    )
     if not paths:
         return None
     years = [y for p in paths if (y := _extract_year_from_path(p)) is not None]

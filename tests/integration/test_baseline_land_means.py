@@ -35,8 +35,8 @@ from access_moppy.file_discovery import _extract_year_from_path, discover_files
         ),
         ("lai", ["fld_s03i893"], 1, "CMIP7", True),
         ("fBNF", ["fld_s03i885"], 1 / (1000 * 86400), "CMIP7", True),
-        ("snc", ["fld_s08i236"], 100, "CMIP7", True),
-        ("snc", ["fld_s08i236"], 100, "CMIP7", False),
+        ("snc", [], 100, "CMIP7", True),
+        ("snc", [], 100, "CMIP7", False),
         ("snc", ["fld_s08i236"], 100, "CMIP6", False),
     ],
 )
@@ -60,15 +60,34 @@ def test_native_baseline_land_means(
     if not branded:
         request = product
     whole_cell = name == "snc" and version == "CMIP6"
+    daily_snc = name == "snc" and version == "CMIP7"
     paths = discover_files(root, product, model_id="ACCESS-ESM1-6")
     assert paths
     year = _extract_year_from_path(paths[0])
     paths = discover_files(
         root, product, model_id="ACCESS-ESM1-6", start_year=year, end_year=year
     )
+    monthly_paths = paths
+    if daily_snc:
+        paths = discover_files(
+            root,
+            product,
+            model_id="ACCESS-ESM1-6",
+            start_year=year,
+            end_year=year,
+            cmip_version=version,
+        )
+        with xr.open_mfdataset(
+            paths, engine="netcdf4", preprocess=lambda ds: ds[["fld_s00i023"]]
+        ) as daily:
+            snow = daily.fld_s00i023
+            counts = (
+                (snow > 0).where(snow.notnull()).resample(time="MS").sum(skipna=False)
+            )
+            daily_fraction = (counts / counts.time.dt.days_in_month).load()
     wanted = fields + ["fld_s03i317", "fld_s03i395", "lat_bnds", "lon_bnds"]
     with xr.open_mfdataset(
-        paths,
+        monthly_paths,
         engine="netcdf4",
         preprocess=lambda ds: ds[wanted],
         data_vars="minimal",
@@ -84,7 +103,9 @@ def test_native_baseline_land_means(
         assert coast.any() and pure_land.any() and ocean.any()
         tile_total = raw.fld_s03i317.sum(tile_dim).load()
         np.testing.assert_allclose(tile_total.values[fraction.values > 0], 1, atol=2e-7)
-        if name == "snc":
+        if daily_snc:
+            expected = daily_fraction.assign_coords(time=raw.time)
+        elif name == "snc":
             expected = raw.fld_s03i317.where(raw.fld_s08i236 > 0, 0).sum(tile_dim)
         else:
             expected = (sum(raw[f] for f in fields) * raw.fld_s03i317).sum(tile_dim)
@@ -107,8 +128,13 @@ def test_native_baseline_land_means(
         "parent_source_id": "ACCESS-ESM1-6",
         "parent_mip_era": version,
     }
+    inputs = (
+        {"input_folder": root, "start_year": year, "end_year": year}
+        if daily_snc
+        else {"input_data": paths}
+    )
     with ACCESS_ESM_CMORiser(
-        input_data=paths,
+        **inputs,
         compound_name=request,
         cmip_version=version,
         source_id="ACCESS-ESM1-6",
@@ -134,6 +160,8 @@ def test_native_baseline_land_means(
         else:
             assert "area: mean where land" in actual.attrs["cell_methods"]
             assert output.attrs["area_label"] == "lnd"
+        if daily_snc:
+            assert "percentage of days" in actual.attrs["comment"]
         np.testing.assert_allclose(actual, expected, rtol=1e-6, atol=0, equal_nan=True)
         for mask in (coast, pure_land):
             np.testing.assert_allclose(

@@ -3368,6 +3368,7 @@ class TestGeneratedScriptCmip7:
         )
 
         assert discover.call_args.args[1] == "Amon.tas"
+        assert discover.call_args.kwargs["cmip_version"] == "CMIP7"
         # The CMORiser still needs the CMIP7 name for DRS / branding metadata.
         assert (
             cmoriser.call_args.kwargs["compound_name"]

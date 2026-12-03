@@ -21,6 +21,7 @@ from access_moppy.derivations.calc_land import (
     calc_land_sbl,
     calc_landcover,
     calc_mass_pool_kg_m2,
+    calc_monthly_snow_cover,
     calc_mrsfl,
     calc_mrsll,
     calc_mrsol,
@@ -92,6 +93,7 @@ TIME_REDUCTION_OPERATIONS = frozenset(
         "calculate_monthly_maximum",
         "calculate_monthly_mean",
         "calc_monthly_ice_mass_transport",
+        "calc_monthly_snow_cover",
     }
 )
 
@@ -116,6 +118,7 @@ custom_functions = {
     "calculate_areacella": calculate_areacella,
     "isel": lambda x, **kwargs: x.isel(**kwargs),
     "calc_snc": calc_snc,
+    "calc_monthly_snow_cover": calc_monthly_snow_cover,
     "calc_topsoil": calc_topsoil,
     "calc_landcover": calc_landcover,
     "extract_tilefrac": extract_tilefrac,

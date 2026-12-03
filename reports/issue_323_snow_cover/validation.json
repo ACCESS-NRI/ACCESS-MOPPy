@@ -1,0 +1,53 @@
+{
+  "archive": "ACCESS-ESM1.6 esm-historical, January 1952, output102",
+  "daily_input": {
+    "filename": "aiihca.pe-195201_dai.nc",
+    "sha256": "7309a2cb0086b1ef5b8874dc12274551542784310a52a22d53ec3aa0ee5ac30d",
+    "source": "Data from Met Office Unified Model",
+    "um_version": "7.3",
+    "calendar": "proleptic_gregorian"
+  },
+  "monthly_input": {
+    "filename": "aiihca.pa-195201_mon.nc",
+    "sha256": "bf81b1aa6b771fcfc4e3e7dd18820cc30c49b7476d3dfce1be234eecd88250a3",
+    "source": "Data from Met Office Unified Model",
+    "um_version": "7.3",
+    "calendar": "proleptic_gregorian"
+  },
+  "output_filename": "snc_tavg-u-hxy-lnd_mon_glb_g115_ACCESS-ESM1-6_esm-hist_r1i1p1f1_195201-195201.nc",
+  "output_comment": "Estimated as the percentage of days in the month with positive daily grid-cell snow amount (fld_s00i023). Tile fractions (fld_s03i317) identify land cells. This estimate treats the land in each cell as snow-covered on those days.",
+  "monthly_bounds": [
+    "1952-01-01",
+    "1952-02-01"
+  ],
+  "days_in_month": 31,
+  "land_cells": 10865,
+  "ocean_cells": 16975,
+  "coastal_cells": 2434,
+  "land_cells_missing": 0,
+  "max_reference_error_percentage_points": 1.4210854715202004e-14,
+  "max_coastal_reference_error_percentage_points": 1.4210854715202004e-14,
+  "points": {
+    "Sahara": {
+      "latitude": 23.75,
+      "longitude": 9.375,
+      "previous_percent": 100.0,
+      "output_percent": 3.225806451612903,
+      "reference_percent": 3.225806451612903,
+      "positive_snow_amount_kg_m-2_by_day": {
+        "1952-01-06": 6.820883572800085e-05
+      }
+    },
+    "Arabia": {
+      "latitude": 22.5,
+      "longitude": 45.0,
+      "previous_percent": 100.0,
+      "output_percent": 6.451612903225806,
+      "reference_percent": 6.451612903225806,
+      "positive_snow_amount_kg_m-2_by_day": {
+        "1952-01-03": 5.918271654081764e-06,
+        "1952-01-04": 8.86793714016676e-05
+      }
+    }
+  }
+}

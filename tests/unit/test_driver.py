@@ -1234,6 +1234,7 @@ class TestACCESSESMCMORiser:
                 model_id="ACCESS-ESM1-5",
                 start_year=None,
                 end_year=None,
+                cmip_version="CMIP6",
             )
             assert cmoriser.input_paths == [str(discovered[0])]
 
@@ -1269,6 +1270,7 @@ class TestACCESSESMCMORiser:
                 model_id="ACCESS-ESM1-5",
                 start_year=1900,
                 end_year=1950,
+                cmip_version="CMIP6",
             )
 
     @pytest.mark.unit
@@ -1360,6 +1362,7 @@ class TestACCESSESMCMORiser:
                 model_id="ACCESS-CM2",
                 start_year=None,
                 end_year=None,
+                cmip_version="CMIP6",
             )
 
 
