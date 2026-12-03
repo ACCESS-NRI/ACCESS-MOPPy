@@ -43,6 +43,7 @@ class SeaIce_CMORiser(Ocean_CMORiser):
         split_years="auto",
         enable_qc_plots: bool = False,
         cmip7_grid_labels: Optional[Dict[str, Any]] = None,
+        grid_label_explicit: bool = False,
         cell_measures_overrides: Optional[Dict[str, Any]] = None,
         # Backward compatibility
         input_paths: Optional[Union[str, List[str]]] = None,
@@ -80,6 +81,7 @@ class SeaIce_CMORiser(Ocean_CMORiser):
         self.symmetric = None
         self.arakawa = "B"  # Sea-ice typically uses B-grid
         self._cmip7_component = "sea_ice"
+        self.grid_label_explicit = grid_label_explicit
 
     def infer_grid_type(self):
         """
@@ -300,6 +302,34 @@ class SeaIce_CMORiser(Ocean_CMORiser):
                 *transpose_order
             )
 
+    def _update_cmip7_grid_label(self, has_spatial_dims: bool) -> None:
+        """Resolve automatic labels and reject contradictions in explicit labels."""
+        if self.cmip7_grid_labels is None:
+            return
+
+        grid_labels = self.cmip7_grid_labels.get(self._cmip7_component, {})
+        expected = grid_labels.get(self.grid_type)
+        if not self.grid_label_explicit:
+            if self.grid_type not in _FACE_SUPERGRID_POSITIONS:
+                expected = expected or grid_labels.get("default")
+            self.vocab.grid_label = expected or self.vocab.grid_label
+            return
+
+        requested = self.vocab.grid_label
+        if not has_spatial_dims or requested == expected:
+            return
+        known_positions = [
+            position
+            for position, label in grid_labels.items()
+            if position != "default" and label == requested
+        ]
+        if known_positions:
+            raise ValueError(
+                f"grid_label='{requested}' is configured for sea-ice positions "
+                f"{', '.join(known_positions)} in {self.vocab.source_id}. "
+                f"'{self.cmor_name}' uses sea-ice position '{self.grid_type}'."
+            )
+
     def update_attributes(self):
         """Update attributes for sea-ice variables."""
         grid_type = self.grid_type
@@ -307,12 +337,9 @@ class SeaIce_CMORiser(Ocean_CMORiser):
         symmetric = self.symmetric
         face_position = _FACE_SUPERGRID_POSITIONS.get(grid_type)
 
-        if self.cmip7_grid_labels is not None:
-            grid_labels = self.cmip7_grid_labels.get(self._cmip7_component, {})
-            grid_label = grid_labels.get(grid_type)
-            if not face_position:
-                grid_label = grid_label or grid_labels.get("default")
-            self.vocab.grid_label = grid_label or self.vocab.grid_label
+        # Hemispheric totals and line diagnostics have no 2-D grid (CF §5).
+        has_spatial_dims = bool(set(self.ds[self.cmor_name].dims) & {"i", "j"})
+        self._update_cmip7_grid_label(has_spatial_dims)
 
         # Answer a "--MODEL" cell_measures with the measure this model
         # publishes for the point the field sits on (siu/siv and the drift
@@ -334,11 +361,6 @@ class SeaIce_CMORiser(Ocean_CMORiser):
             "cell_measures"
         ):
             self.ds[self.cmor_name].attrs.pop("cell_measures", None)
-
-        # Hemispheric totals (siarean, siextents, ...) are time series with no
-        # spatial (i/j) dimensions and must not carry 2-D grid coordinates
-        # (CF §5: auxiliary coordinate dims must be a subset of the variable's).
-        has_spatial_dims = bool(set(self.ds[self.cmor_name].dims) & {"i", "j"})
 
         if has_spatial_dims:
             if face_position:

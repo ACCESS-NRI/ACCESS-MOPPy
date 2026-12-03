@@ -9,6 +9,8 @@ import xarray as xr
 from access_moppy import ACCESS_ESM_CMORiser
 from access_moppy.ocean_supergrid import Supergrid
 from access_moppy.sea_ice import SeaIce_CMORiser
+from access_moppy.utilities import load_model_info
+from tests.mocks.mock_data import create_mock_supergrid_dataset
 
 
 class TestSeaIceCMORiser:
@@ -430,6 +432,102 @@ class TestSeaIceCMORiser:
             np.testing.assert_array_equal(
                 written["time_bnds"][:], native.time_bounds.values
             )
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize(
+        ("variable", "requested_label", "written_label"),
+        [
+            ("sidmasstranx", "g116", None),
+            ("sidmasstranx", "g118", None),
+            ("sidmasstrany", "g116", None),
+            ("sidmasstrany", "g118", None),
+            ("sidivvel", "g116", None),
+            ("siu", "g118", None),
+            ("sidmasstranx", None, "g999"),
+            ("sidivvel", "g118", "g118"),
+            ("siu", "g116", "g116"),
+            ("sidmasstranx", "g901", "g901"),
+            ("sidmasstranx", "g902", "g902"),
+        ],
+    )
+    def test_explicit_cmip7_grid_labels_match_cice_grid_position(
+        self,
+        tmp_path,
+        monkeypatch,
+        parent_experiment_config,
+        variable,
+        requested_label,
+        written_label,
+    ):
+        grid_path = tmp_path / "supergrid.nc"
+        create_mock_supergrid_dataset(ny=2, nx=3).to_netcdf(grid_path)
+        monkeypatch.setattr(Supergrid, "get_supergrid_path", lambda *_: grid_path)
+        source_id = "ACCESS-ESM1-6"
+        if requested_label == "g901":
+            model_info = load_model_info(source_id)
+            model_info["cmip7_grid_labels"]["sea_ice"]["east_face"] = "g901"
+            monkeypatch.setattr(
+                "access_moppy.driver.load_model_info", lambda _: model_info
+            )
+
+        branding, units = {
+            "sidmasstranx": ("tavg-u-hxy-u", "kg s-1"),
+            "sidmasstrany": ("tavg-u-hxy-u", "kg s-1"),
+            "sidivvel": ("tpt-u-hxy-si", "s-1"),
+            "siu": ("tavg-u-hxy-si", "m s-1"),
+        }[variable]
+        source = xr.Dataset(
+            {
+                variable: (
+                    ("time", "nj", "ni"),
+                    np.zeros((1, 2, 3), dtype=np.float32),
+                    {"units": units, "coordinates": "ULON ULAT time"},
+                ),
+                "time_bounds": (("time", "d2"), [[0.0, 31.0]]),
+            },
+            coords={
+                "time": (
+                    "time",
+                    [15.5],
+                    {
+                        "units": "days since 1850-01-01 00:00:00",
+                        "calendar": "proleptic_gregorian",
+                        "bounds": "time_bounds",
+                    },
+                )
+            },
+        )
+        source_path = tmp_path / "cice.nc"
+        source.to_netcdf(source_path)
+        output_path = tmp_path / "output"
+        with ACCESS_ESM_CMORiser(
+            input_data=source_path,
+            output_path=output_path,
+            compound_name=f"seaIce.{variable}.{branding}.mon.glb",
+            cmip_version="CMIP7",
+            source_id=source_id,
+            experiment_id="historical",
+            variant_label="r1i1p1f1",
+            grid_label=requested_label,
+            parent_info={
+                **parent_experiment_config,
+                "parent_source_id": source_id,
+                "parent_mip_era": "CMIP7",
+            },
+            write_prefetch=1,
+        ) as driver:
+            if written_label is None:
+                with pytest.raises(
+                    ValueError, match=rf"grid_label='{requested_label}'.*{variable}"
+                ):
+                    driver.run(write_output=True)
+                assert not list(output_path.rglob("*.nc"))
+            else:
+                driver.run(write_output=True)
+                (output,) = driver.cmoriser.written_files
+                assert f"_{written_label}_" in output.name
+                with netCDF4.Dataset(output) as written:
+                    assert written.grid_label == written_label
 
     @pytest.mark.unit
     def test_get_dim_rename_unsupported_source_id_mentions_access_prefix(

@@ -129,6 +129,11 @@ Each mapping file is a JSON object with the following top-level keys:
       for local output.  An appropriate registered label is required before
       publication.
 
+      An explicit CMIP7 ``grid_label`` is preserved for sea-ice output when it
+      matches the field's position or the model mapping does not identify the
+      label.  If the mapping assigns the label to another position only, the
+      writer raises an error before writing the file.
+
    ``cell_measures``
       The measure this model publishes for each point, e.g.
       ``"area: areacello"``.  It is used **only** where the CMOR table declines

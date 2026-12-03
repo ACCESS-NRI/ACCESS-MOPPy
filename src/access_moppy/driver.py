@@ -708,18 +708,19 @@ class ACCESS_ESM_CMORiser:
         # For ocean/sea-ice the grid label depends on the stagger point inferred at
         # runtime; the component CMORiser updates self.vocab.grid_label after
         # infer_grid_type() via cmip7_grid_labels passed to its constructor.
-        _cmip7_grid_labels: dict | None = None  # passed to ocean/seaice CMORiser
-        if cmip_version == "CMIP7" and not _grid_label_explicit:
-            _cmip7_grid_labels = _model_info.get("cmip7_grid_labels")
-            if _cmip7_grid_labels is not None and _is_atmos:
-                _atm_cfg = _cmip7_grid_labels.get("atmosphere", {})
-                grid_label = (
-                    _var_entry.get("grid_label")
-                    or _atm_cfg.get(_atm_key)
-                    or _atm_cfg.get("default")
-                    or grid_label
-                )
-            # Ocean/sea-ice: resolved after infer_grid_type(); keep g999 for now.
+        _model_grid_labels = (
+            _model_info.get("cmip7_grid_labels") if cmip_version == "CMIP7" else None
+        )
+        _cmip7_grid_labels = None if _grid_label_explicit else _model_grid_labels
+        if _cmip7_grid_labels is not None and _is_atmos:
+            _atm_cfg = _cmip7_grid_labels.get("atmosphere", {})
+            grid_label = (
+                _var_entry.get("grid_label")
+                or _atm_cfg.get(_atm_key)
+                or _atm_cfg.get("default")
+                or grid_label
+            )
+        # Ocean/sea-ice: resolved after infer_grid_type(); keep g999 for now.
 
         # Measures for the staggered points the CMOR tables leave to the
         # modelling centre ("--MODEL", e.g. siu/siv on the B-grid corner).
@@ -923,7 +924,8 @@ class ACCESS_ESM_CMORiser:
                 write_prefetch=self.write_prefetch,
                 split_years=self.split_years,
                 enable_qc_plots=self.enable_qc_plots,
-                cmip7_grid_labels=_cmip7_grid_labels,
+                cmip7_grid_labels=_model_grid_labels,
+                grid_label_explicit=_grid_label_explicit,
                 cell_measures_overrides=_cell_measures_overrides,
             )
         else:

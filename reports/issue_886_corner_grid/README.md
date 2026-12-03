@@ -46,7 +46,7 @@ The [registered ACCESS-ESM1.6 sea-ice grid h109](https://github.com/WCRP-CMIP/Es
 
 Face outputs describe their actual location in the global `grid` attribute. A private `g999` output demonstrates geometry but is not ready for ESGF publication. Matching face grids must be registered and configured before transport republication. CMIP7 treats a valid registered grid label as a publication requirement. [CMIP7 FAQ](https://wcrp-cmip.github.io/cmip7-guidance/latest/CMIP7/FAQ/#during-or-before-publication-how-will-data-centres-verify-that-grids-have-been-registered)
 
-The CMIP7 table supplies `area: areacello` for the basal stresses and `sispeed`; sampled velocities and upper stresses have no configured area reference. Those existing metadata strings are retained. This verification checks coordinate geometry and consistency of those strings with the baseline; it does not assess the referenced area grids.
+The CMIP7 table supplies `area: areacello` for the basal stresses and `sispeed`; sampled velocities and upper stresses have no configured area reference. Those existing metadata strings are retained. Known contradictions between caller-supplied CMIP7 labels and the model-mapped physical position raise before a NetCDF file is written. Six regression cases cover legacy corner/tracer labels applied to corrected centre or face output, and a tracer label applied to corner output. This verification checks coordinate geometry and consistency of those strings with the baseline; it does not assess the referenced area grids.
 
 ## Validation
 
@@ -54,7 +54,7 @@ The normal-writer regressions use a curvilinear synthetic supergrid, real model 
 
 The bounded Gadi check writes one native January 0101 month with both the baseline and revised writer for those 11 ACCESS-ESM1.6 fields. It compares geometry against independently indexed MOM points and checks physical values, masks, time and associated metadata. Seven pinned piControl publications provide additional comparisons for the six published corner fields and the tracer control. The published divergence/transport witness above is a separate C4MIP sample.
 
-The revised smoke/unit suite passed **3,419 tests**, with 22 skips; the focused adjacent suite passed 312. Against the previous PR revision, nine new regression cases reproduced incorrect routing or metadata inference. All repository pre-commit hooks passed.
+The revised smoke/unit suite passed **3,430 tests**, with 22 skips; the expanded adjacent suite passed 427. Against the previous PR revision, nine new regression cases reproduced incorrect routing or metadata inference. All repository pre-commit hooks passed.
 
 The real Gadi check passed for all 11 ESM1.6 fields and the ESM1.5 velocity alias: physical values, masks, time coordinates and time bounds were exact against native input and the baseline writer. Corrected latitude centres/vertices matched the raw supergrid exactly; longitude centres/vertices matched modulo 360 within 2.85e−14°, including seam/fold checks. ESM1.6 corners retained `g116`, divergence/control used `g118`, faces used private unresolved `g999`, and the CMIP6 sample retained `gn`.
 
