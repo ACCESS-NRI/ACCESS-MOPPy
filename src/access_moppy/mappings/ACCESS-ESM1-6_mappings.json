@@ -7848,10 +7848,11 @@
         },
         "sidivvel": {
             "CF standard Name": "sea_ice_divergence_velocity",
+            "grid_type": "T",
             "dimensions": {
                 "time": "time",
-                "ULAT": "lat",
-                "ULON": "lon"
+                "TLAT": "lat",
+                "TLON": "lon"
             },
             "units": "s-1",
             "positive": null,
@@ -8092,10 +8093,9 @@
         },
         "sidmasstranx": {
             "CF standard Name": "sea_ice_x_transport",
+            "grid_type": "east_face",
             "dimensions": {
-                "time": "time",
-                "ULAT": "lat",
-                "ULON": "lon"
+                "time": "time"
             },
             "units": "kg s-1",
             "positive": null,
@@ -8112,10 +8112,9 @@
         },
         "sidmasstrany": {
             "CF standard Name": "sea_ice_y_transport",
+            "grid_type": "north_face",
             "dimensions": {
-                "time": "time",
-                "ULAT": "lat",
-                "ULON": "lon"
+                "time": "time"
             },
             "units": "kg s-1",
             "positive": null,

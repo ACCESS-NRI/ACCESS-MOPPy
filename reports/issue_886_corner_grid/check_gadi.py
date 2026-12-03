@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from contextlib import nullcontext
 from pathlib import Path
 
 import dask
@@ -29,11 +30,29 @@ PUBLICATION_ESM15 = Path(
     "siu_SImon_ACCESS-ESM1-5_historical_r1i1p1f1_gn_185001-201412.nc"
 )
 PRODUCTS = {
-    "siu": ("si", "g116", "v20261001"),
-    "siv": ("si", "g116", "v20261001"),
-    "sistrxdtop": ("si", "g116", "v20261117"),
-    "sistrydtop": ("si", "g116", "v20261117"),
-    "siconc": ("u", "g118", "v20261001"),
+    "siu": ("tavg-u-hxy-si", "corner", "v20261001"),
+    "siv": ("tavg-u-hxy-si", "corner", "v20261001"),
+    "sistrxdtop": ("tavg-u-hxy-si", "corner", "v20261117"),
+    "sistrydtop": ("tavg-u-hxy-si", "corner", "v20261117"),
+    "sistrxubot": ("tavg-u-hxy-si", "corner", "v20261117"),
+    "sistryubot": ("tavg-u-hxy-si", "corner", "v20261117"),
+    "sispeed": ("tavg-u-hxy-si", "corner", None),
+    "sidivvel": ("tpt-u-hxy-si", "centre", None),
+    "sidmasstranx": ("tavg-u-hxy-u", "east_face", None),
+    "sidmasstrany": ("tavg-u-hxy-u", "north_face", None),
+    "siconc": ("tavg-u-hxy-u", "centre", "v20261001"),
+}
+OFFSETS = {
+    "centre": (1, 1),
+    "corner": (2, 2),
+    "east_face": (1, 2),
+    "north_face": (2, 1),
+}
+GRID_LABELS = {
+    "centre": "g118",
+    "corner": "g116",
+    "east_face": "g999",
+    "north_face": "g999",
 }
 PARENT_KEYS = (
     "parent_experiment_id",
@@ -49,9 +68,12 @@ PARENT_KEYS = (
 
 
 def publication(name):
-    area, grid, version = PRODUCTS[name]
-    directory = PUBLICATION / name / f"tavg-u-hxy-{area}" / grid / version
-    return sorted(directory.glob("*_010101-*.nc"))[0]
+    branding, position, version = PRODUCTS[name]
+    if version is None:
+        return None
+    label = GRID_LABELS[position]
+    filename = f"{name}_{branding}_mon_glb_{label}_ACCESS-ESM1-6_piControl_r1i1p1f1_010101-010912.nc"
+    return PUBLICATION / name / branding / label / version / filename
 
 
 def parent_metadata(path):
@@ -60,17 +82,18 @@ def parent_metadata(path):
 
 
 def write_esm16_samples(scratch, run):
-    for name, (area, _, _) in PRODUCTS.items():
+    parent_info = parent_metadata(publication("siu"))
+    for name, (branding, _, _) in PRODUCTS.items():
         with ACCESS_ESM_CMORiser(
             input_data=SOURCE,
-            compound_name=f"seaIce.{name}.tavg-u-hxy-{area}.mon.glb",
+            compound_name=f"seaIce.{name}.{branding}.mon.glb",
             source_id="ACCESS-ESM1-6",
             experiment_id="piControl",
             variant_label="r1i1p1f1",
             cmip_version="CMIP7",
             output_path=scratch / run / name,
             publication_profile="access-consortium",
-            parent_info=parent_metadata(publication(name)),
+            parent_info=parent_info,
             split_years=1,
             write_prefetch=1,
         ) as writer:
@@ -103,20 +126,19 @@ def write_esm15_sample(scratch, run):
         assert len(writer.cmoriser.written_files) == 1
 
 
-def raw_geometry(g, corner):
+def raw_geometry(g, position):
     """Index raw points directly, wrapping columns and reflecting over the fold."""
     y_size, x_size = g.shape
     rows, cols = np.ogrid[: (y_size - 1) // 2, : (x_size - 1) // 2]
-    offset = 2 if corner else 1
-    j, i = 2 * rows + offset, 2 * cols + offset
+    j_offset, i_offset = OFFSETS[position]
+    j, i = 2 * rows + j_offset, 2 * cols + i_offset
     vertices = []
     for dj, di in [(-1, -1), (-1, 1), (1, 1), (1, -1)]:
         vertex_j, vertex_i = j + dj, i + di
-        if corner:
-            north_of_fold = vertex_j == y_size
-            vertex_i = vertex_i % (x_size - 1)
-            vertex_i = np.where(north_of_fold, x_size - 1 - vertex_i, vertex_i)
-            vertex_j = np.where(north_of_fold, y_size - 2, vertex_j)
+        north_of_fold = vertex_j == y_size
+        vertex_i = np.where(vertex_i == x_size, 1, vertex_i)
+        vertex_i = np.where(north_of_fold, x_size - 1 - vertex_i, vertex_i)
+        vertex_j = np.where(north_of_fold, y_size - 2, vertex_j)
         vertices.append(g[vertex_j, vertex_i])
     return g[j, i], np.stack(vertices, axis=-1)
 
@@ -148,39 +170,35 @@ def assert_time(written, reference, bounds_name):
     assert written["time"].units == reference["time"].units
 
 
-def read_comparison(scratch, g, name, original, native_name, pub, grid_label):
+def read_comparison(scratch, g, name, original, native_name, pub, position):
     (new_path,) = (scratch / "candidate" / name).rglob("*.nc")
     (old_path,) = (scratch / "baseline" / name).rglob("*.nc")
     with (
         nc.Dataset(original) as native,
-        nc.Dataset(pub) as published,
+        nc.Dataset(pub) if pub is not None else nullcontext() as published,
         nc.Dataset(new_path) as new,
         nc.Dataset(old_path) as old,
     ):
-        field_name = "siu" if name == "esm15-siu" else name
-        corner = field_name != "siconc"
-        source_grid = "U" if corner else "T"
-        assert {f"{source_grid}LAT", f"{source_grid}LON"}.issubset(
+        esm15 = name == "esm15-siu"
+        field_name = "siu" if esm15 else name
+        grid_label = "gn" if esm15 else GRID_LABELS[position]
+        label_in_base = "g118" if name == "siconc" else "g116"
+        declared_grid = "T" if name == "siconc" else "U"
+        assert {f"{declared_grid}LAT", f"{declared_grid}LON"} <= set(
             native[native_name].coordinates.split()
         )
         expected = native[native_name][:1]
         actual = new[field_name][:]
         assert_field(actual, expected)
         assert_field(actual, old[field_name][:])
-        # Historical CMIP6 publication can use a different processing chain.
-        published_values_match_native = np.ma.allequal(
-            actual, published[field_name][:1]
-        )
-        published_masks_match_native = np.array_equal(
-            np.ma.getmaskarray(actual), np.ma.getmaskarray(published[field_name][:1])
-        )
-        if name != "esm15-siu":
+        if published is not None and not esm15:
             assert_field(actual, published[field_name][:1])
             np.testing.assert_array_equal(new["time"][:], published["time"][:1])
 
         assert_time(new, native, native["time"].bounds)
         assert_time(new, old, old["time"].bounds)
-        assert new.grid_label == old.grid_label == grid_label
+        assert new.grid_label == grid_label
+        assert old.grid_label == ("gn" if esm15 else label_in_base)
         assert new[field_name].coordinates == old[field_name].coordinates
         for attr in ("cell_measures", "units", "_FillValue", "missing_value"):
             assert getattr(new[field_name], attr, None) == getattr(
@@ -189,6 +207,13 @@ def read_comparison(scratch, g, name, original, native_name, pub, grid_label):
         assert getattr(new, "external_variables", None) == getattr(
             old, "external_variables", None
         )
+        if position.endswith("_face"):
+            assert position.replace("_", " ") in new.grid
+            assert "cell_measures" not in new[field_name].ncattrs()
+            assert not getattr(new, "external_variables", None)
+        if position == "centre":
+            assert new[field_name].cell_measures == "area: areacello"
+            assert "areacello" in new.external_variables.split()
         actual_fill = new[field_name]._FillValue
         raw_variable = new[field_name]
         raw_variable.set_auto_maskandscale(False)
@@ -203,21 +228,30 @@ def read_comparison(scratch, g, name, original, native_name, pub, grid_label):
             "native": str(original),
             "native_dimensions": list(native[native_name].dimensions),
             "native_coordinates_attribute": native[native_name].coordinates,
-            "published": str(pub.resolve()),
-            "published_tracking_id": published.tracking_id,
+            "physical_location": position,
             "candidate": str(new_path),
             "baseline": str(old_path),
             "grid_label": grid_label,
+            "baseline_grid_label": old.grid_label,
+            "grid": getattr(new, "grid", None),
             "cell_measures": getattr(new[field_name], "cell_measures", None),
             "external_variables": getattr(new, "external_variables", None),
             "valid_cells": int(actual.count()),
             "masked_cells": int(np.ma.getmaskarray(actual).sum()),
             "data_and_masks_exact_vs_native_and_baseline": True,
-            "published_values_match_native": bool(published_values_match_native),
-            "published_masks_match_native": bool(published_masks_match_native),
             "time_centres_and_bounds_exact_vs_native_and_baseline": True,
         }
-        if name != "esm15-siu":
+        if published is not None:
+            out["published"] = str(pub.resolve())
+            out["published_tracking_id"] = published.tracking_id
+            out["published_values_match_native"] = bool(
+                np.ma.allequal(actual, published[field_name][:1])
+            )
+            out["published_masks_match_native"] = np.array_equal(
+                np.ma.getmaskarray(actual),
+                np.ma.getmaskarray(published[field_name][:1]),
+            )
+        if published is not None and not esm15:
             pub_bounds_name = getattr(published["time"], "bounds", None)
             if pub_bounds_name in published.variables:
                 np.testing.assert_array_equal(
@@ -227,33 +261,29 @@ def read_comparison(scratch, g, name, original, native_name, pub, grid_label):
             out["published_time_bounds_exact"] = pub_bounds_name in published.variables
         for axis, raw in g.items():
             longitude = axis == "longitude"
-            reference_coord = f"{source_grid}{'LON' if longitude else 'LAT'}"
             bnds = f"vertices_{axis}"
-            centre, vertices = raw_geometry(raw, corner)
+            centre, vertices = raw_geometry(raw, position)
             assert new[axis].bounds == bnds
             centre_error = coordinate_delta(new[axis][:], centre, longitude)
             vertex_error = coordinate_delta(new[bnds][:], vertices, longitude)
-            native_coord = native[reference_coord][:]
-            native_error = coordinate_delta(new[axis][:], native_coord, longitude)
-            # Native coordinates are stored in single precision. Compare the
-            # double-precision output separately to the raw supergrid.
-            assert not np.ma.getmaskarray(native_coord).any()
             np.testing.assert_allclose(centre_error, 0, atol=1e-12)
             np.testing.assert_allclose(vertex_error, 0, atol=1e-12)
-            np.testing.assert_allclose(native_error, 0, atol=2e-5)
-            if longitude or not corner:
+            baseline_error = coordinate_delta(old[axis][:], centre, longitude)
+            baseline_bounds_error = coordinate_delta(old[bnds][:], vertices, longitude)
+            unchanged = (
+                name == "siconc"
+                or (position == "corner" and longitude)
+                or (name == "sidivvel" and not longitude)
+            )
+            if unchanged:
                 np.testing.assert_array_equal(new[axis][:], old[axis][:])
                 np.testing.assert_array_equal(new[bnds][:], old[bnds][:])
             else:
-                baseline_error = coordinate_delta(old[axis][:], centre, False)
-                baseline_bounds_error = coordinate_delta(old[bnds][:], vertices, False)
                 assert float(baseline_error.max()) > 0.01
                 assert float(baseline_bounds_error.max()) > 0.01
 
             valid = ~np.ma.getmaskarray(actual[0])
-            published_error = coordinate_delta(published[axis][:], centre, longitude)
             out[axis] = {
-                "max_native_centre_rounding_deg": float(native_error.max()),
                 "max_supergrid_centre_error_deg": float(centre_error.max()),
                 "max_supergrid_vertex_error_deg": float(vertex_error.max()),
                 "max_cyclic_boundary_vertex_error_deg": float(
@@ -266,22 +296,32 @@ def read_comparison(scratch, g, name, original, native_name, pub, grid_label):
                     vertex_error[-1, -1, :].max()
                 ),
                 "max_baseline_valid_centre_error_deg": float(
-                    coordinate_delta(old[axis][:], centre, longitude)[valid].max()
+                    baseline_error[valid].max()
                 ),
-                "max_baseline_vertex_error_deg": float(
-                    coordinate_delta(old[bnds][:], vertices, longitude).max()
-                ),
-                "max_published_valid_centre_error_deg": float(
-                    published_error[valid].max()
-                ),
-                "valid_published_centre_errors_gt_0p01_deg": int(
-                    np.count_nonzero((published_error > 0.01) & valid)
-                ),
+                "max_baseline_vertex_error_deg": float(baseline_bounds_error.max()),
             }
-            if bnds in published.variables:
-                out[axis]["max_published_vertex_error_deg"] = float(
-                    coordinate_delta(published[bnds][:], vertices, longitude).max()
+            if position in ("centre", "corner"):
+                source_grid = "T" if position == "centre" else "U"
+                native_axis = f"{source_grid}{'LON' if longitude else 'LAT'}"
+                native_coord = native[native_axis][:]
+                assert not np.ma.getmaskarray(native_coord).any()
+                native_error = coordinate_delta(new[axis][:], native_coord, longitude)
+                np.testing.assert_allclose(native_error, 0, atol=2e-5)
+                out[axis]["max_native_centre_rounding_deg"] = float(native_error.max())
+            if published is not None:
+                published_error = coordinate_delta(
+                    published[axis][:], centre, longitude
                 )
+                out[axis]["max_published_valid_centre_error_deg"] = float(
+                    published_error[valid].max()
+                )
+                out[axis]["valid_published_centre_errors_gt_0p01_deg"] = int(
+                    np.count_nonzero((published_error > 0.01) & valid)
+                )
+                if bnds in published.variables:
+                    out[axis]["max_published_vertex_error_deg"] = float(
+                        coordinate_delta(published[bnds][:], vertices, longitude).max()
+                    )
         return out
 
 
@@ -293,14 +333,20 @@ def check_samples(scratch, model):
         }
 
     if model == "esm16":
-        for name, (_, label, _) in PRODUCTS.items():
+        for name, (_, position, _) in PRODUCTS.items():
             result = read_comparison(
-                scratch, grid, name, SOURCE, name, publication(name), label
+                scratch, grid, name, SOURCE, name, publication(name), position
             )
             print(json.dumps(result), flush=True)
     else:
         result = read_comparison(
-            scratch, grid, "esm15-siu", SOURCE_ESM15, "uvel", PUBLICATION_ESM15, "gn"
+            scratch,
+            grid,
+            "esm15-siu",
+            SOURCE_ESM15,
+            "uvel",
+            PUBLICATION_ESM15,
+            "corner",
         )
         print(json.dumps(result), flush=True)
 

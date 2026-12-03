@@ -1,36 +1,72 @@
-# Sea-ice velocity and stress latitude correction
+# Sea-ice coordinates at centres, corners and faces
 
-MOPPy gave some sea-ice values the latitude of a cell centre even though CICE put them at a cell corner. In the January 0101 `siu` example below, the value is −0.03518 m/s at 30°E. The published file places it at 65.604°S. The native model places it at 65.319°S. The correction moves the recorded point 0.285° north and adjusts its latitude bounds. These coordinates determine where the value appears on a map and how it contributes to a regridded cell. [Issue #886](https://github.com/ACCESS-NRI/ACCESS-MOPPy/issues/886)
+MOPPy wrote several CICE diagnostics using corner longitude and cell-centre latitude, with similarly mixed bounds. The correct location depends on where CICE computes each diagnostic. Incorrect native coordinate attributes hide that distinction for divergence and mass transport. [Issue #886](https://github.com/ACCESS-NRI/ACCESS-MOPPy/issues/886) · [CICE metadata issue #117](https://github.com/ACCESS-NRI/cice5/issues/117)
+
+| Variables | Physical location | Correction to the published geometry |
+| --- | --- | --- |
+| `siu`, `siv`, `sistrxdtop`, `sistrydtop`, `sistrxubot`, `sistryubot` | Corner | Replace tracer latitude and latitude bounds with corner latitude and bounds |
+| `sidivvel` | Cell centre | Replace corner longitude and longitude bounds with tracer longitude and bounds |
+| `sidmasstranx` | East face | Take both coordinates and bounds from the east-face supergrid position |
+| `sidmasstrany` | North face | Take both coordinates and bounds from the north-face supergrid position |
+
+CICE's [history calculations](https://github.com/ACCESS-NRI/cice5/blob/39f40d179e4cb8bef6e1c4a759fb6b0b0a5fcd68/source/ice_history.F90#L2323-L2350) average adjacent tracer volumes and corner velocities across the east or north face. Its [divergence calculation](https://github.com/ACCESS-NRI/cice5/blob/39f40d179e4cb8bef6e1c4a759fb6b0b0a5fcd68/source/ice_dyn_evp.F90#L618-L673) combines the four corner contributions for a tracer cell. These calculations establish physical location independently of the incorrect `ULON ULAT` history labels.
+
+The revised ACCESS-ESM1.5/1.6 mappings explicitly select the centre or appropriate face for these derived diagnostics. Genuine CICE U fields still use corner geometry. Shared ocean grid extraction is unchanged. The mappings also work when upstream native coordinate labels are corrected. CICE's compressive strength `sicompstren` is another mislabelled centre diagnostic, but it has no existing model mapping or publication in this inventory; this change does not add a new output product.
+
+## Simple velocity example
+
+In this January 0101 `siu` example, the value is −0.03518 m/s at 30°E. The published file places it at 65.604°S; its correct corner latitude is 65.319°S. Correcting the coordinate moves the recorded point 0.285° north and adjusts its bounds. The velocity value is unchanged.
 
 ![The same siu value with the published and corrected coordinate geometry](seaice-corner-explanation.png)
 
-CICE calls the corner position its U grid and marks those fields with `ULON ULAT`. MOPPy now selects the supergrid position with both corner coordinates for those fields on the Arakawa B grid. The CICE U key still selects the model's grid label and any configured cell-measure override.
+The original valid-cell maximum of 0.44° refers to four January 0101 velocity/stress samples. Full-grid latitude and latitude-bound differences for the six corner fields reach 0.5°. Those figures must not be applied uniformly to divergence and transports, which need different references.
+
+## Why transport needs paired face coordinates
+
+On a regular latitude/longitude grid, combining corner longitude with centre latitude can coincide with an east face. This does not hold in the curved Arctic grid. Both geographic coordinates must be taken at the same supergrid point.
+
+For example, in the published `1pctCO2-bgc`, `r1i1p1f1`, `v20261119` `sidmasstranx` file, zero-based cell `(j=280, i=280)` has a valid, nonzero transport of −1,591,041.75 kg/s:
+
+| Geometry | Longitude | Latitude |
+| --- | ---: | ---: |
+| Published corner-longitude/centre-latitude pair | 7.754277°E | 80.898881°N |
+| Actual east-face supergrid point | 7.413729°E | 80.870287°N |
+
+The analogous tracer-longitude/corner-latitude pair also differs from the actual north face. [Independent published-file check](check_anton_feedback.py) · [Results, exact filenames and tracking IDs](anton-feedback-grid-results.json). This check reads three published files and the raw reference grid; it does not import MOPPy.
+
+## Grid labels and cell measures
+
+The [registered ACCESS-ESM1.6 sea-ice grid h109](https://github.com/WCRP-CMIP/Essential-Model-Documentation/blob/src-data/horizontal_computational_grid/h109.json) currently lists `g118_mass` and `g116_velocity`.
+
+| Corrected output | CMIP7 label | Area metadata |
+| --- | --- | --- |
+| Genuine corners | `g116` | Existing CMIP7 table metadata retained |
+| `sidivvel` and tracer control | `g118` | `area: areacello` |
+| East/north transports | Face-specific configured label, otherwise unresolved `g999` | No inherited corner/tracer area fallback |
+
+Face outputs describe their actual location in the global `grid` attribute. A private `g999` output demonstrates geometry but is not ready for ESGF publication. Matching face grids must be registered and configured before transport republication. CMIP7 treats a valid registered grid label as a publication requirement. [CMIP7 FAQ](https://wcrp-cmip.github.io/cmip7-guidance/latest/CMIP7/FAQ/#during-or-before-publication-how-will-data-centres-verify-that-grids-have-been-registered)
+
+The CMIP7 table supplies `area: areacello` for the basal stresses and `sispeed`; sampled velocities and upper stresses have no configured area reference. Those existing metadata strings are retained. This verification checks coordinate geometry and consistency of those strings with the baseline; it does not assess the referenced area grids.
 
 ## Validation
 
-A synthetic NetCDF test runs the public writer with real model mappings, CMIP7 tables and a small MOM supergrid. On the base revision the four velocity and stress cases failed the latitude assertion and the `siconc` tracer control passed. With the change, all five passed. The adjacent sea-ice, ocean and supergrid suite reported 299 passed. The full smoke and unit suite accounted for 3,406 passes and 22 skips, including seven tests that passed on retry with the required network and local socket access.
+The normal-writer regressions use a curvilinear synthetic supergrid, real model mappings and CMIP tables. References independently index raw points for centre, corner, east-face and north-face coordinates and vertices, including the cyclic seam and tripolar fold. The cases cover all six published corner fields, divergence, both transports, `sispeed` and an unchanged `siconc` control; misleading and corrected native labels are tested.
 
-On Gadi, the normal writer produced January 0101 files from the same native ACCESS-ESM1-6 `piControl` input with base and corrected MOPPy. Each of the four corner fields retained exactly 16,207 valid values and 91,793 masked cells. Values, masks, time coordinates and time bounds matched the native input, the base writer and the published sample. The corrected files kept grid label `g116` and the base writer's cell-measure metadata. The `siconc` control kept its tracer coordinates, bounds and `g118` label.
+The bounded Gadi check writes one native January 0101 month with both the baseline and revised writer for those 11 ACCESS-ESM1.6 fields. It compares geometry against independently indexed MOM points and checks physical values, masks, time and associated metadata. Seven pinned piControl publications provide additional comparisons for the six published corner fields and the tracer control. The published divergence/transport witness above is a separate C4MIP sample.
 
-| Latitude check | Base and published corner fields | Corrected corner fields |
-| --- | ---: | ---: |
-| Valid cells off by more than 0.01° | 15,980 per field | 0 |
-| Maximum centre error on valid cells | 0.43993° | 0° |
-| Maximum vertex error on the full grid | 0.50000° | 0° |
+The revised smoke/unit suite passed **3,419 tests**, with 22 skips; the focused adjacent suite passed 312. Against the previous PR revision, nine new regression cases reproduced incorrect routing or metadata inference. All repository pre-commit hooks passed.
 
-The reference was computed directly from the MOM supergrid's raw points, including the cyclic seam, tripolar fold and their intersection. Fresh longitude centres and vertices agreed within 2.85e−14° modulo 360. Direct comparisons with the native float32 CICE corner arrays differed by at most 3.82e−6° in latitude and 1.53e−5° in longitude. The independent double-precision supergrid comparison separates that native rounding from the writer's geometry.
+The real Gadi check passed for all 11 ESM1.6 fields and the ESM1.5 velocity alias: physical values, masks, time coordinates and time bounds were exact against native input and the baseline writer. Corrected latitude centres/vertices matched the raw supergrid exactly; longitude centres/vertices matched modulo 360 within 2.85e−14°, including seam/fold checks. ESM1.6 corners retained `g116`, divergence/control used `g118`, faces used private unresolved `g999`, and the CMIP6 sample retained `gn`.
 
-[Gadi comparison script](check_gadi.py) · [Results and sample paths](gadi-results.json)
+[Gadi writer script](check_gadi.py) · [Writer results and exact sample paths](gadi-results.json)
 
 ### ACCESS-ESM1.5 applicability
 
-Native ESM1.5 CICE velocity and atmospheric stress fields use the same corner convention. The archived file calls eastward velocity `uvel`, so the check renamed it to `siu` in a private input copy for the current MOPPy mapping. On that January 1850 sample, the base CMIP6 writer missed the corner latitude by up to 0.5°. The corrected writer matched MOM latitude centres and vertices exactly and preserved values, masks, time and grid label `gn`.
+The archived ESM1.5 CICE input calls eastward velocity `uvel`; the check renames it to `siu` in a private input copy for the existing mapping. The paired January 1850 writer check uses CMIP6 label `gn`. The inspected historical publication, version `v20200817`, already uses corner latitude and has different field values, masks and longitude bounds from this fresh sample. It does not extend the CMIP7 erratum to CMIP6 publications. No real ESM1.5 divergence or transport input is claimed as validated by that alias check.
 
-The inspected CMIP6 historical `siu` file, version `v20200817`, already uses corner latitude. Its latitude centres and bounds agreed with MOM within 4.47e−6° and 7.34e−6°, respectively. That publication has different field values, masks and longitude bounds from the fresh sample. Its latitude geometry is evidence about that file only. The CMIP7 erratum draft below covers the confirmed ACCESS-ESM1-6 issue.
+### Reproduction
 
-### Reproducing the writer check
-
-Use Gadi's `conda/analysis3-26.11`, the base revision `7c2c40fad029dd76b243a3e923646f7305a3db65` and the corrected revision, each with their pinned vocabulary tables. Run the script with each checkout's `src` on `PYTHONPATH`. Use the same private scratch directory for all three steps.
+Use Gadi's `conda/analysis3-26.11`, baseline `3aae3b649e27b54bde0f213e074f82fc4368d0a8` and this PR revision, each with the vocabulary revisions recorded in `gadi-results.json`. Set each checkout's `src` on `PYTHONPATH` and use the same private scratch directory for the three steps. The runner uses one month per field and the synchronous Dask scheduler.
 
 ```bash
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
@@ -39,16 +75,12 @@ PYTHONPATH="$fixed_checkout/src" python check_gadi.py "$scratch" candidate esm16
 PYTHONPATH="$fixed_checkout/src" python check_gadi.py "$scratch" compare esm16
 ```
 
-Use `esm15` in place of `esm16` for the ACCESS-ESM1.5 applicability check. Both runs use the synchronous Dask scheduler and one month per input field.
+Use `esm15` for the separate CMIP6 velocity alias check. Run `python check_anton_feedback.py` on Gadi for the read-only published divergence/transport check. `python plot_grid_explanation.py` renders the velocity figure from [figure-point.json](figure-point.json); `extract_figure_point.py` regenerates those values from the native file, published sample and MOM grid.
 
-## Draft publication erratum
+## Publication scope and erratum
 
-**Unsubmitted.** ACCESS-ESM1-6 CMIP7 sea-ice corner-grid latitude and bounds are incorrect in the sampled published `siu`, `siv`, `sistrxdtop` and `sistrydtop` products. MOPPy wrote the model's corner longitude with tracer-cell latitude and tracer-cell latitude bounds. This can misplace data in maps, spatial comparisons and regridding. The correction changes the coordinates and bounds. The physical velocity and stress values are preserved.
+The 3 December 2026 inventory contains **nine variables, 306 dataset versions and 6,244 files**. Six corner fields account for 288 dataset versions and 5,806 files; divergence accounts for 6 and 146; transports account for 12 and 292. `sispeed` and `sicompstren` are absent from the publication inventory.
 
-The confirmed samples are from January 0101 of `piControl` member `r1i1p1f1`, grid `g116`. The versions are `v20261001` for `siu` and `siv`, and `v20261117` for `sistrxdtop` and `sistrydtop`. The sampled `siconc` tracer-grid geometry was correct. This evidence covers one month and experiment. Other fields to check include `sidivvel`, `sidmasstranx`, `sidmasstrany`, `sispeed`, `sistrxubot` and `sistryubot`, which use corner coordinates in the sampled native input and have MOPPy mappings.
+Full coordinate arrays were checked in one file from every dataset version; all 306 share the same mixed geometry. Coordinate probes cover the other 5,938 files and every tracking ID matches its catalogue entry. The regular-grid probe confirms the sampled coordinate pattern, but cannot independently diagnose the Arctic east-face error. These are not full-array scans of all files or scans of every physical data value/time step.
 
-Inventory the affected dataset IDs and versions before submitting the erratum. Regenerate the affected products with the corrected writer, validate the replacements and publish them under new versions. Attach the inventory and replacement status to the erratum. The Gadi runs write to private scratch. [CMIP7 versioning and errata guidance](https://wcrp-cmip.github.io/cmip7-guidance/latest/CMIP7/Guidance_for_ESGF/#4-versioning-and-errata)
-
-## Reproducing the figure
-
-Run `python plot_grid_explanation.py` with Matplotlib to render the figure from [figure-point.json](figure-point.json). On Gadi, `python extract_figure_point.py` reads the native file, published sample and MOM grid used to compute that JSON.
+The [unsubmitted erratum draft and complete dataset/version list](https://github.com/ACCESS-NRI/ACCESS-MOPPy/issues/886#draft-publication-erratum) distinguish the required corrections. Correcting the writer does not repair previously published or downloaded data. Register the erratum, resolve face-grid labels, regenerate affected products, validate replacements and publish new versions. No publication data have been changed by these private checks.

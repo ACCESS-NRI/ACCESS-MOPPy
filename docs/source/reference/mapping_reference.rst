@@ -121,6 +121,14 @@ Each mapping file is a JSON object with the following top-level keys:
       streamfunctions are summed along, until a basin grid of its own is
       registered.
 
+      A sea-ice recipe can specify ``"grid_type"`` when the native coordinate
+      attributes misidentify where CICE computes the field.  ``"T"`` selects
+      tracer centres, while ``"east_face"`` and ``"north_face"`` select faces
+      of tracer cells.  A face uses its own key in ``cmip7_grid_labels`` and
+      ``cell_measures``.  An unresolved CMIP7 face keeps the default ``g999``
+      for local output.  An appropriate registered label is required before
+      publication.
+
    ``cell_measures``
       The measure this model publishes for each point, e.g.
       ``"area: areacello"``.  It is used **only** where the CMOR table declines
