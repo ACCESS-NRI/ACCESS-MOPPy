@@ -4,6 +4,24 @@ Changelog
 This CHANGELOG documents only key changes between versions. For a full description
 of all changes see https://github.com/ACCESS-NRI/ACCESS-MOPPy/releases
 
+moppy-v1.9.4 (2026-12-04)
+-------------------------
+
+**Cloud Liquid and Ice Corrections**
+
+* Add the missing convective cloud fields to ``clw`` and ``cli`` for
+  ACCESS-ESM1.5 and ACCESS-ESM1.6. The mappings listed both inputs but only
+  used the large-scale field, making the cloud profiles too small. Use
+  ``s02i308 + s02i310`` for liquid and ``s02i309 + s02i311`` for ice
+  (#892, #893)
+* Preserve missing values, lazy arrays and the existing height coordinates
+  and bounds. Add regression tests for both variables and both models
+* Regenerate affected ``clw`` and ``cli`` output made with earlier releases.
+  The code fix does not update existing files or complete published-data
+  errata and replacement validation
+* Thanks to Peter Dobrohotoff for spotting the mismatch between the cloud
+  profiles and the column water paths
+
 moppy-v1.9.3 (2026-12-04)
 -------------------------
 
