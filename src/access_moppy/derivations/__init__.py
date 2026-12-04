@@ -1,5 +1,5 @@
 import operator
-from functools import reduce
+from functools import partial, reduce
 
 import numpy as np
 
@@ -114,7 +114,12 @@ custom_functions = {
     "cli_level_to_height": cli_level_to_height,
     "clw_level_to_height": clw_level_to_height,
     "cl_level_to_height": cl_level_to_height,
-    "cloud_condensate_level_to_height": cloud_condensate_level_to_height,
+    "cloud_ice_level_to_height": partial(
+        cloud_condensate_level_to_height, cmor_name="cli"
+    ),
+    "cloud_liquid_level_to_height": partial(
+        cloud_condensate_level_to_height, cmor_name="clw"
+    ),
     "level_to_height": level_to_height,
     "co2_to_plev19": co2_to_plev19,
     "calculate_areacella": calculate_areacella,

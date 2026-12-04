@@ -474,9 +474,8 @@
             },
             "calculation": {
                 "type": "dataset_function",
-                "function": "cloud_condensate_level_to_height",
+                "function": "cloud_ice_level_to_height",
                 "kwargs": {
-                    "cmor_name": "cli",
                     "convective_field": "fld_s02i311"
                 }
             },
@@ -566,9 +565,8 @@
             },
             "calculation": {
                 "type": "dataset_function",
-                "function": "cloud_condensate_level_to_height",
+                "function": "cloud_liquid_level_to_height",
                 "kwargs": {
-                    "cmor_name": "clw",
                     "convective_field": "fld_s02i310"
                 }
             },
