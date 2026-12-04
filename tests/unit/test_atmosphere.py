@@ -276,6 +276,100 @@ def test_pressure_on_model_levels_runs_through_atmosphere_processing(
     assert cmoriser.ds["orog"].dims == ("lat", "lon")
 
 
+@pytest.fixture(
+    params=[
+        ("clw", "fld_s02i308", "fld_s02i310"),
+        ("cli", "fld_s02i309", "fld_s02i311"),
+    ],
+    ids=["clw", "cli"],
+)
+def cloud_profile_cmoriser(request, source_id, tmp_path):
+    cmor_name, large_scale, convective = request.param
+    level = "model_theta_level_number"
+    dims = ("time", level, "lat", "lon")
+    ds = xr.Dataset(
+        {
+            large_scale: (
+                dims,
+                np.array([[[[1, 2]], [[np.nan, 4]]]], dtype=np.float32) * 1e-5,
+                {"coordinates": "theta_level_height sigma_theta surface_altitude"},
+            ),
+            convective: (
+                dims,
+                np.array([[[[5, 0]], [[6, np.nan]]]], dtype=np.float32) * 1e-5,
+            ),
+            "theta_level_height_bnds": ((level, "bnds"), [[0.0, 30.0], [30.0, 90.0]]),
+            "sigma_theta_bnds": ((level, "bnds"), [[1.0, 0.98], [0.98, 0.96]]),
+        },
+        coords={
+            "time": [0.0],
+            level: [1, 2],
+            "theta_level_height": (level, [10.0, 50.0]),
+            "sigma_theta": (level, [0.99, 0.97]),
+            "surface_altitude": (("lat", "lon"), [[2.0, 5.0]]),
+            "lat": [0.0],
+            "lon": [0.0, 180.0],
+        },
+    ).chunk()
+    compound_name = f"Amon.{cmor_name}"
+    mapping = load_model_mappings(compound_name, source_id)
+    vocab = _make_vocab(dimensions="time alevel lat lon", units="kg kg-1")
+    vocab.axes["lev"] = {"out_name": "lev"}
+    vocab._get_axes.return_value = (
+        {},
+        mapping[cmor_name]["zaxis"]["coordinate_variables"],
+    )
+    vocab._get_required_bounds_variables.return_value = (
+        {"lev_bnds": {}, "b_bnds": {}},
+        {"theta_level_height_bnds": "lev_bnds", "sigma_theta_bnds": "b_bnds"},
+    )
+    cmoriser = Atmosphere_CMORiser(
+        input_data=ds,
+        output_path=str(tmp_path),
+        vocab=vocab,
+        variable_mapping=mapping,
+        compound_name=compound_name,
+        validate_frequency=False,
+        enable_chunking=False,
+        enable_compression=False,
+    )
+    return cmoriser, convective
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("source_id", ["ACCESS-ESM1-5", "ACCESS-ESM1-6"])
+def test_cloud_profile_adds_both_fields_on_hybrid_height_levels(cloud_profile_cmoriser):
+    cmoriser, _ = cloud_profile_cmoriser
+    cmoriser.select_and_process_variables()
+
+    output = cmoriser.ds
+    profile = output[cmoriser.cmor_name]
+    assert profile.dims == ("time", "lev", "lat", "lon")
+    assert profile.dtype == np.float32
+    assert profile.chunks is not None
+    assert profile.attrs["coordinates"] == "lev b orog"
+    np.testing.assert_allclose(
+        profile, np.array([[[[6, 2]], [[np.nan, np.nan]]]]) * 1e-5
+    )
+    np.testing.assert_array_equal(output.lev, [10.0, 50.0])
+    np.testing.assert_array_equal(output.b, [0.99, 0.97])
+    np.testing.assert_array_equal(output.orog, [[2.0, 5.0]])
+    assert output.lev_bnds.dims == output.b_bnds.dims == ("lev", "bnds")
+    np.testing.assert_array_equal(output.lev_bnds, [[0.0, 30.0], [30.0, 90.0]])
+    np.testing.assert_array_equal(output.b_bnds, [[1.0, 0.98], [0.98, 0.96]])
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("source_id", ["ACCESS-ESM1-5", "ACCESS-ESM1-6"])
+def test_cloud_profile_requires_the_convective_field(cloud_profile_cmoriser):
+    cmoriser, convective = cloud_profile_cmoriser
+    cmoriser.input_dataset = cmoriser.input_dataset.drop_vars(convective)
+
+    with pytest.warns(UserWarning, match=convective):
+        with pytest.raises(KeyError, match=convective):
+            cmoriser.select_and_process_variables()
+
+
 # ---------------------------------------------------------------------------
 # Tests for Fix 1: time_0 dimension removal before transpose
 # ---------------------------------------------------------------------------

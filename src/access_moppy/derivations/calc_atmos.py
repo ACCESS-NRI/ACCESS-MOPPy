@@ -185,6 +185,13 @@ def cl_level_to_height(ds):
     return ds
 
 
+def cloud_condensate_level_to_height(ds, cmor_name, convective_field):
+    """Add the convective field to the renamed large-scale field on theta levels."""
+    large_scale = ds[cmor_name]
+    total = (large_scale + ds[convective_field]).assign_attrs(large_scale.attrs)
+    return cli_level_to_height(ds.assign({cmor_name: total}))
+
+
 #: What each stagger point is called in the output file's ``comment``. The keys
 #: are the internal grid keys; the values are the names the UM uses for the
 #: points, so a reader of the file is not shown our configuration vocabulary
