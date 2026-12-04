@@ -399,8 +399,11 @@
             },
             "calculation": {
                 "type": "dataset_function",
-                "function": "cli_level_to_height",
-                "kwargs": {}
+                "function": "cloud_condensate_level_to_height",
+                "kwargs": {
+                    "cmor_name": "cli",
+                    "convective_field": "fld_s02i311"
+                }
             },
             "model_variable_units": {
                 "fld_s02i309": "1",
@@ -488,8 +491,11 @@
             },
             "calculation": {
                 "type": "dataset_function",
-                "function": "clw_level_to_height",
-                "kwargs": {}
+                "function": "cloud_condensate_level_to_height",
+                "kwargs": {
+                    "cmor_name": "clw",
+                    "convective_field": "fld_s02i310"
+                }
             },
             "model_variable_units": {
                 "fld_s02i308": "1",
