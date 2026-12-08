@@ -130,7 +130,7 @@ moppy-qc-plots /scratch/cmor_output/CMIP7 --comparison-store /g/data/cmip6_store
 
 ## Installation
 
-ACCESS-MOPPy requires Python >= 3.11.
+ACCESS-MOPPy supports Python 3.11–3.15 (>=3.11,<3.16).
 
 ### On NCI Gadi (recommended for ACCESS users)
 

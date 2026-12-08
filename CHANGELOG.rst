@@ -4,6 +4,15 @@ Changelog
 This CHANGELOG documents only key changes between versions. For a full description
 of all changes see https://github.com/ACCESS-NRI/ACCESS-MOPPy/releases
 
+Unreleased
+----------
+
+* Support Python 3.14 and 3.15, with separate CI test environments for every
+  supported Python version from 3.11 through 3.15.
+* Remove the unused Parsl dependency and its unreferenced ``SmartPBSProvider``
+  implementation. Batch submission continues to use the existing direct PBS
+  submission and Dask worker paths.
+
 moppy-v1.9.4 (2026-12-04)
 -------------------------
 

@@ -1,6 +1,6 @@
 # Installation
 
-ACCESS-MOPPy requires **Python >= 3.11**.
+ACCESS-MOPPy supports **Python 3.11–3.15** (`>=3.11,<3.16`).
 
 ## On NCI Gadi (recommended for ACCESS users)
 
@@ -53,6 +53,18 @@ pixi install          # create the default environment
 pixi run pytest       # run the test suite
 pixi run docs-build   # build this documentation
 ```
+
+CI tests each supported Python version in a separate environment. To reproduce
+the smoke and unit tests for a specific version locally:
+
+```bash
+pixi run -e test-py314 pytest tests/test_smoke.py tests/unit
+pixi run -e test-py315 pytest tests/test_smoke.py tests/unit
+```
+
+The `test-py311`, `test-py312`, and `test-py313` environments cover the earlier
+supported versions. Add `tests/integration` to run the integration suite;
+tests that need unavailable model archives are skipped.
 
 ## Optional extras
 
