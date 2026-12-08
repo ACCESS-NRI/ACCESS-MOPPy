@@ -185,7 +185,7 @@ class TestConfigureLogging:
 
     def test_noisy_libs_set_to_warning_when_not_verbose(self):
         _configure_logging(verbose=False)
-        for name in ("distributed", "asyncio", "parsl", "iris", "cf_units"):
+        for name in ("distributed", "asyncio", "iris", "cf_units"):
             assert logging.getLogger(name).level == logging.WARNING
 
 

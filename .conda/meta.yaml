@@ -14,7 +14,7 @@ build:
 
 requirements:
     host:
-        - python >=3.11,<3.14
+        - python >=3.11,<3.16
         - pip
         - setuptools
         - versioneer
@@ -26,12 +26,12 @@ outputs:
       script: build_access_moppy.sh
       requirements:
           host:
-              - python >=3.11,<3.14
+              - python >=3.11,<3.16
               - pip
               - setuptools
               - versioneer
           run:
-              - python >=3.11,<3.14
+              - python >=3.11,<3.16
               - numpy
               - pandas
               - xarray
@@ -42,7 +42,6 @@ outputs:
               - pyyaml
               - tqdm
               - requests
-              - parsl
               - jinja2
               - cmip7-repack >=1.1.0,<2
       about:

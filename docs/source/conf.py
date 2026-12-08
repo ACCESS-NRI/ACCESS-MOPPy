@@ -207,7 +207,6 @@ if on_rtd:
     autodoc_mock_imports = [
         "netCDF4",
         "cftime",
-        "parsl",
     ]
 else:
     autodoc_mock_imports = []

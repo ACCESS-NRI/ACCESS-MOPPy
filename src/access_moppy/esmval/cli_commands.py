@@ -195,7 +195,7 @@ def _configure_logging(verbose: bool) -> None:
     )
     # Quieten noisy libraries unless in verbose mode
     if not verbose:
-        for noisy in ("distributed", "asyncio", "parsl", "iris", "cf_units"):
+        for noisy in ("distributed", "asyncio", "iris", "cf_units"):
             logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
