@@ -88,7 +88,8 @@ def test_daily_approximation_preserves_archived_subdaily_variance(calendar):
 
 
 @pytest.mark.parametrize(
-    "problem", ["gap", "duplicate", "partial", "overlap", "missing_bounds"]
+    "problem",
+    ["gap", "duplicate", "partial", "overlap", "earlier_overlap", "missing_bounds"],
 )
 def test_daily_intervals_must_cover_each_actual_month(problem):
     ds, area, *_ = _archive()
@@ -103,6 +104,10 @@ def test_daily_intervals_must_cover_each_actual_month(problem):
         ds.daily_time_bnds.values[jan_2, 1] -= 0.5
     elif problem == "overlap":
         ds.daily_time_bnds.values[jan_2 - 2, 1] += 0.5
+    elif problem == "earlier_overlap":
+        # Dec 30 to Jan 3 overlaps January, even though the immediately
+        # preceding Dec 31 to Jan 1 interval is complete and valid.
+        ds.daily_time_bnds.values[jan_2 - 3, 1] = 2.0
     else:
         ds = ds.drop_vars("daily_time_bnds")
     with pytest.raises(ValueError, match="daily bounds|explicit daily_time bounds"):
@@ -135,6 +140,18 @@ def test_missing_daily_cell_does_not_become_a_partial_temporal_mean():
     ds.sea_level.values[-1, 0, 0] = np.nan
     result = calc_zossq(ds, area)
     assert np.isnan(result.zossq.isel(time=-1, yt_ocean=0, xt_ocean=0))
+
+
+@pytest.mark.parametrize("calendar", ["proleptic_gregorian", "360_day"])
+def test_monthly_bounds_must_start_and_end_at_midnight(calendar):
+    ds, area, *_ = _archive(calendar)
+    for time_dim in ("time", "daily_time"):
+        ds[f"{time_dim}_bnds"] += 0.5
+        ds = ds.assign_coords(
+            {time_dim: (time_dim, ds[time_dim].values + 0.5, ds[time_dim].attrs)}
+        )
+    with pytest.raises(ValueError, match="not a calendar month"):
+        calc_zossq(ds, area)
 
 
 def _write_streams(tmp_path):
@@ -182,7 +199,9 @@ def test_mixed_frequency_discovery_follows_monthly_coverage(tmp_path, model):
 
 
 @pytest.mark.parametrize("model", MODELS)
-@pytest.mark.parametrize("input_kind", ["discovery", "explicit", "xarray"])
+@pytest.mark.parametrize(
+    "input_kind", ["discovery", "explicit", "xarray", "decoded_xarray"]
+)
 def test_zossq_mapping_through_ocean_cmoriser(tmp_path, monkeypatch, model, input_kind):
     ds, area, expected, _, monthly, daily, extra = _write_streams(tmp_path)
     monkeypatch.setattr("access_moppy.ocean.Supergrid", Mock())
@@ -193,8 +212,22 @@ def test_zossq_mapping_through_ocean_cmoriser(tmp_path, monkeypatch, model, inpu
         inputs = {"input_folder": tmp_path}
     elif input_kind == "explicit":
         inputs = {"input_data": [daily, extra, monthly]}
-    else:
+    elif input_kind == "xarray":
         inputs = {"input_data": ds.rename({"zossq": "sea_level_sq"})}
+    else:
+        decoded = ds.rename(
+            {
+                "zossq": "sea_level_sq",
+                "time_bnds": "month_edges",
+                "daily_time_bnds": "day_edges",
+            }
+        )
+        decoded.time.attrs["bounds"] = "month_edges"
+        decoded.daily_time.attrs["bounds"] = "day_edges"
+        decoded = xr.decode_cf(decoded, decode_coords="all")
+        assert decoded.time.encoding["bounds"] == "month_edges"
+        assert decoded.daily_time.encoding["bounds"] == "day_edges"
+        inputs = {"input_data": decoded}
     with ACCESS_ESM_CMORiser(
         **inputs,
         compound_name="Omon.zossq",

@@ -37,13 +37,17 @@ def _time_bounds(ds: xr.Dataset, time_dim: str) -> xr.DataArray:
     if time_dim not in ds.coords:
         raise ValueError(f"Sea-level stream requires a {time_dim} coordinate")
     time = ds[time_dim]
-    name = time.attrs.get("bounds") or next(
-        (
-            candidate
-            for candidate in (f"{time_dim}_bnds", f"{time_dim}_bounds")
-            if candidate in ds
-        ),
-        f"{time_dim}_bnds",
+    name = (
+        time.attrs.get("bounds")
+        or time.encoding.get("bounds")
+        or next(
+            (
+                candidate
+                for candidate in (f"{time_dim}_bnds", f"{time_dim}_bounds")
+                if candidate in ds
+            ),
+            f"{time_dim}_bnds",
+        )
     )
     if name not in ds:
         raise ValueError(f"Sea-level stream requires explicit {time_dim} bounds")
@@ -93,7 +97,11 @@ def _time_dates(var: xr.DataArray, time: xr.DataArray) -> tuple[np.ndarray, str]
 def _is_calendar_month(start, end) -> bool:
     next_year = start.year + (start.month == 12)
     next_month = start.month % 12 + 1
-    return start.day == 1 and end == start.replace(year=next_year, month=next_month)
+    return (
+        start.day == 1
+        and not any((start.hour, start.minute, start.second, start.microsecond))
+        and end == start.replace(year=next_year, month=next_month)
+    )
 
 
 def calc_zossq(ds: xr.Dataset, area: xr.DataArray | None = None) -> xr.Dataset:
@@ -137,6 +145,9 @@ def calc_zossq(ds: xr.Dataset, area: xr.DataArray | None = None) -> xr.Dataset:
     if not np.array_equal(order, np.arange(len(order))):
         daily_dates = daily_dates[order]
         daily = daily.isel(daily_time=order)
+    # An earlier malformed interval can extend past multiple subsequent
+    # intervals. Track the furthest preceding end, not just the last record.
+    preceding_ends = np.maximum.accumulate(daily_dates[:, 1])
     differences = calc_zos(daily, area) ** 2 - daily**2
 
     corrections = []
@@ -151,7 +162,7 @@ def calc_zossq(ds: xr.Dataset, area: xr.DataArray | None = None) -> xr.Dataset:
             not len(intervals)
             or intervals[0, 0] != start
             or intervals[-1, 1] != end
-            or (lo > 0 and daily_dates[lo - 1, 1] > start)
+            or (lo > 0 and preceding_ends[lo - 1] > start)
             or not np.all(intervals[1:, 0] == intervals[:-1, 1])
             or not all(b - a == timedelta(days=1) for a, b in intervals)
         ):
