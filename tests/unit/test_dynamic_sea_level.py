@@ -11,6 +11,7 @@ from access_moppy.derivations import custom_functions
 from access_moppy.derivations.calc_ocean import calc_zos, calc_zossq
 from access_moppy.driver import ACCESS_ESM_CMORiser
 from access_moppy.file_discovery import FileDiscoveryError, discover_files
+from tests.unit.test_ocean import _make_grid_info
 
 MODELS = ("ACCESS-ESM1-5", "ACCESS-ESM1-6")
 
@@ -142,6 +143,68 @@ def test_missing_daily_cell_does_not_become_a_partial_temporal_mean():
     assert np.isnan(result.zossq.isel(time=-1, yt_ocean=0, xt_ocean=0))
 
 
+@pytest.mark.parametrize("problem", ["grid", "no_wet_area"])
+def test_zos_requires_valid_wet_cell_area(problem):
+    ds, area, *_ = _archive()
+    if problem == "grid":
+        area = area.rename({"xt_ocean": "unrelated_lon"})
+        message = "same horizontal grid"
+    else:
+        area = xr.zeros_like(area)
+        message = "no positive finite ocean cell areas"
+    with pytest.raises(ValueError, match=message):
+        calc_zos(ds.sea_level, area)
+
+
+@pytest.mark.parametrize("variable", ["zossq", "sea_level"])
+def test_zossq_rejects_different_horizontal_dimensions(variable):
+    ds, area, *_ = _archive()
+    ds[variable] = ds[variable].rename({"xt_ocean": "unrelated_lon"})
+    with pytest.raises(ValueError, match="same horizontal grid"):
+        calc_zossq(ds, area)
+
+
+@pytest.mark.parametrize(
+    "problem",
+    ["no_coordinate", "bounds_rank", "bounds_size", "no_units", "invalid_value"],
+)
+def test_zossq_requires_valid_cf_time_metadata(problem):
+    ds, area, *_ = _archive()
+    if problem == "no_coordinate":
+        ds = ds.drop_vars("daily_time")
+        message = "requires a daily_time coordinate"
+    elif problem == "bounds_rank":
+        ds["daily_time_bnds"] = ds.daily_time_bnds.isel(daily_nv=0, drop=True)
+        message = "Invalid daily_time_bnds dimensions"
+    elif problem == "bounds_size":
+        ds = ds.isel(daily_nv=slice(1))
+        message = "Invalid or empty daily_time_bnds intervals"
+    elif problem == "no_units":
+        ds.daily_time.attrs.pop("units")
+        message = "Invalid CF time values or units"
+    else:
+        ds.daily_time_bnds.values[0, 0] = np.nan
+        message = "Invalid CF time values or units"
+    with pytest.raises(ValueError, match=message):
+        calc_zossq(ds, area)
+
+
+def test_zossq_accepts_unordered_daily_records_and_shared_bounds_dimension():
+    ds, area, expected, _ = _archive()
+    bounds = ds.daily_time_bnds.rename({"daily_nv": "nv"})
+    ds = ds.drop_vars("daily_time_bnds").assign(daily_time_bnds=bounds)
+    rng = np.random.default_rng(898)
+    ds = ds.isel(daily_time=rng.permutation(ds.sizes["daily_time"]))
+    # Also accept the conventional bounds names when CF's optional bounds
+    # attribute is absent. Keep the shared monthly `nv` dimension intact.
+    ds.time.attrs.pop("bounds")
+    ds.daily_time.attrs.pop("bounds")
+    result = calc_zossq(ds, area)
+    np.testing.assert_allclose(result.zossq, expected, atol=2e-6)
+    xr.testing.assert_identical(result.time_bnds, ds.time_bnds)
+    assert "daily_time" not in result.dims
+
+
 @pytest.mark.parametrize("calendar", ["proleptic_gregorian", "360_day"])
 def test_monthly_bounds_must_start_and_end_at_midnight(calendar):
     ds, area, *_ = _archive(calendar)
@@ -200,7 +263,8 @@ def test_mixed_frequency_discovery_follows_monthly_coverage(tmp_path, model):
 
 @pytest.mark.parametrize("model", MODELS)
 @pytest.mark.parametrize(
-    "input_kind", ["discovery", "explicit", "xarray", "decoded_xarray"]
+    "input_kind",
+    ["discovery", "explicit", "xarray", "decoded_xarray", "decoded_cftime"],
 )
 def test_zossq_mapping_through_ocean_cmoriser(tmp_path, monkeypatch, model, input_kind):
     ds, area, expected, _, monthly, daily, extra = _write_streams(tmp_path)
@@ -224,7 +288,9 @@ def test_zossq_mapping_through_ocean_cmoriser(tmp_path, monkeypatch, model, inpu
         )
         decoded.time.attrs["bounds"] = "month_edges"
         decoded.daily_time.attrs["bounds"] = "day_edges"
-        decoded = xr.decode_cf(decoded, decode_coords="all")
+        decoded = xr.decode_cf(
+            decoded, decode_coords="all", use_cftime=input_kind == "decoded_cftime"
+        )
         assert decoded.time.encoding["bounds"] == "month_edges"
         assert decoded.daily_time.encoding["bounds"] == "day_edges"
         inputs = {"input_data": decoded}
@@ -245,6 +311,119 @@ def test_zossq_mapping_through_ocean_cmoriser(tmp_path, monkeypatch, model, inpu
         assert result.zossq.dims == ("time", "j", "i")
         assert result.zossq.dtype == np.float32
         assert "daily_time" not in result.dims
+
+
+@pytest.mark.parametrize("problem", ["empty_time", "mismatched_calendar"])
+def test_zossq_xarray_pipeline_rejects_invalid_streams(tmp_path, monkeypatch, problem):
+    ds, _, _, _ = _archive()
+    ds = ds.rename({"zossq": "sea_level_sq"})
+    if problem == "empty_time":
+        ds = ds.isel(time=slice(0))
+        message = "Empty CF time values"
+    else:
+        ds.daily_time.attrs["calendar"] = "360_day"
+        message = "must use the same calendar"
+    monkeypatch.setattr("access_moppy.ocean.Supergrid", Mock())
+    with ACCESS_ESM_CMORiser(
+        input_data=ds,
+        compound_name="Omon.zossq",
+        cmip_version="CMIP6",
+        source_id="ACCESS-ESM1-5",
+        experiment_id="historical",
+        variant_label="r1i1p1f1",
+        output_path=tmp_path / "out",
+    ) as cmoriser:
+        with pytest.raises(ValueError, match=message):
+            cmoriser.cmoriser.select_and_process_variables()
+
+
+@pytest.mark.parametrize("problem", ["month_only", "day_only", "invalid_interval"])
+def test_zossq_file_pipeline_requires_both_valid_streams(
+    tmp_path, monkeypatch, problem
+):
+    _, _, _, _, monthly, daily, _ = _write_streams(tmp_path)
+    if problem == "month_only":
+        inputs = [monthly]
+        message = "both required for zossq"
+    elif problem == "day_only":
+        inputs = [daily]
+        message = "both required for zossq"
+    else:
+        with xr.open_dataset(daily, decode_cf=False) as source:
+            invalid = source.load()
+        invalid.time_bnds.values[0, 1] -= 0.5
+        bad_path = daily.with_name("invalid_daily.nc")
+        invalid.to_netcdf(bad_path)
+        inputs = [monthly, bad_path]
+        message = "Invalid sea-level averaging interval"
+    monkeypatch.setattr("access_moppy.ocean.Supergrid", Mock())
+    with ACCESS_ESM_CMORiser(
+        input_data=inputs,
+        compound_name="Omon.zossq",
+        cmip_version="CMIP6",
+        source_id="ACCESS-ESM1-5",
+        experiment_id="historical",
+        variant_label="r1i1p1f1",
+        output_path=tmp_path / "out",
+    ) as cmoriser:
+        with pytest.raises(ValueError, match=message):
+            cmoriser.cmoriser.select_and_process_variables()
+
+
+def test_zossq_writes_comment_and_combines_only_requested_streams(
+    tmp_path, monkeypatch
+):
+    ds, area, expected, _, monthly, daily, extra = _write_streams(tmp_path)
+    # The two monthly files contain both H and Q. A stray daily Q file must
+    # not be interpreted as H, and an unrelated file can be safely ignored.
+    with xr.open_dataset(monthly, decode_cf=False) as source:
+        first = source.isel(time=slice(1)).load()
+        second = source.isel(time=slice(1, 2)).load()
+    first_file = monthly.with_name("monthly_jan.nc")
+    second_file = monthly.with_name("monthly_feb.nc")
+    first.to_netcdf(first_file)
+    second.to_netcdf(second_file)
+    with xr.open_dataset(daily, decode_cf=False) as source:
+        daily_q = source.rename({"sea_level": "sea_level_sq"}).load()
+    daily_q_file = daily.with_name("daily_q.nc")
+    daily_q.to_netcdf(daily_q_file)
+    unrelated_file = daily.with_name("unrelated.nc")
+    xr.Dataset({"unrelated": ("time", [1.0])}).to_netcdf(unrelated_file)
+
+    supergrid = Mock()
+    supergrid.return_value.extract_grid.return_value = _make_grid_info(1, 3)
+    monkeypatch.setattr("access_moppy.ocean.Supergrid", supergrid)
+    monkeypatch.setattr(
+        "access_moppy.derivations.calc_ocean.load_ressource_data", lambda *_: area
+    )
+    with ACCESS_ESM_CMORiser(
+        input_data=[
+            second_file,
+            daily_q_file,
+            daily,
+            unrelated_file,
+            extra,
+            first_file,
+        ],
+        compound_name="Omon.zossq",
+        cmip_version="CMIP6",
+        source_id="ACCESS-ESM1-5",
+        experiment_id="historical",
+        variant_label="r1i1p1f1",
+        output_path=tmp_path / "out",
+    ) as cmoriser:
+        original_comment = cmoriser.cmoriser.vocab.variable.get("comment")
+        cmoriser.run(write_output=True)
+        files = cmoriser.cmoriser.written_files
+    assert len(files) == 1
+    with xr.open_dataset(files[0], decode_times=False) as written:
+        comment = written.zossq.attrs["comment"]
+        assert "approximate" in comment.lower()
+        assert "subdaily" in comment.lower()
+        if original_comment:
+            assert original_comment in comment
+        np.testing.assert_allclose(written.zossq, expected, atol=2e-6)
+        np.testing.assert_array_equal(written.time_bnds, ds.time_bnds)
 
 
 @pytest.mark.parametrize(
