@@ -1,17 +1,61 @@
 import warnings
+from datetime import timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
+import cftime
 import numpy as np
 import xarray as xr
 
 from access_moppy.base import CMORiser
 from access_moppy.derivations import custom_functions, evaluate_expression
+from access_moppy.derivations.calc_ocean import (
+    _is_calendar_month,
+    _time_bounds,
+    _time_dates,
+)
 from access_moppy.ocean_supergrid import Supergrid
 from access_moppy.vocabulary_processors import (
     CMIP6Vocabulary,
     apply_cell_measures_override,
 )
+
+
+def _prepare_sea_level_stream(ds, variables, units, calendar, time_dim="time"):
+    """Keep one stream, retaining its explicit bounds and rebasing its CF time."""
+    time = ds[time_dim]
+    bounds = _time_bounds(ds, time_dim)
+    dates, time_calendar = _time_dates(time, time)
+    intervals, bounds_calendar = _time_dates(bounds, time)
+    if calendar != time_calendar or calendar != bounds_calendar:
+        raise ValueError(
+            "Monthly and daily sea-level streams must use the same calendar"
+        )
+    selected = ds[list(variables)]
+    bounds_name = f"{time_dim}_bnds"
+    time_attrs = {
+        **time.attrs,
+        "units": units,
+        "calendar": calendar,
+        "bounds": bounds_name,
+    }
+    selected = selected.assign_coords(
+        {
+            time_dim: (
+                time_dim,
+                np.asarray(cftime.date2num(dates, units, calendar), dtype=np.float64),
+                time_attrs,
+            )
+        }
+    )
+    bounds_dim = "nv" if time_dim == "time" else "daily_nv"
+    selected[bounds_name] = (
+        (time_dim, bounds_dim),
+        np.asarray(cftime.date2num(intervals, units, calendar), dtype=np.float64),
+        {"units": units, "calendar": calendar},
+    )
+    return selected
 
 
 class Ocean_CMORiser(CMORiser):
@@ -170,6 +214,86 @@ class Ocean_CMORiser(CMORiser):
         )
         self.ds = self.ds.drop_vars(edges_name)
 
+    def _load_daily_model_variables(self, required_vars, daily_vars):
+        """Load monthly and daily ocean diagnostics on independent time axes.
+
+        In a packed file, sea_level may also be present on the monthly axis.
+        Classify files by their actual time bounds before selecting diagnostics.
+        Keep the daily axis independent until the formula matches each month.
+        """
+        monthly_vars = set(required_vars) - set(daily_vars)
+        daily_vars = set(daily_vars)
+        if self.input_is_xarray:
+            source = self.input_dataset
+            _, calendar = _time_dates(source.time, source.time)
+            units = source.time.attrs.get("units") or source.time.encoding.get(
+                "units", "days since 0001-01-01"
+            )
+            monthly = _prepare_sea_level_stream(source, monthly_vars, units, calendar)
+            daily = _prepare_sea_level_stream(
+                source, daily_vars, units, calendar, time_dim="daily_time"
+            )
+        else:
+            monthly_paths, daily_paths = [], []
+            units, calendar = None, None
+            for path in dict.fromkeys(self.input_paths):
+                with xr.open_dataset(path, engine="netcdf4", decode_cf=False) as probe:
+                    available = set(probe.data_vars)
+                    if not (available & (monthly_vars | daily_vars)):
+                        continue
+                    bounds, file_calendar = _time_dates(
+                        _time_bounds(probe, "time"), probe.time
+                    )
+                    start, end = bounds[0]
+                    if _is_calendar_month(start, end):
+                        if monthly_vars <= available:
+                            monthly_paths.append(path)
+                            if units is None:
+                                units = probe.time.attrs.get("units")
+                                calendar = file_calendar
+                    elif end - start == timedelta(days=1):
+                        if daily_vars <= available:
+                            daily_paths.append(path)
+                    else:
+                        raise ValueError(
+                            f"Invalid sea-level averaging interval in {path}: {start} to {end}"
+                        )
+
+            if not monthly_paths or not daily_paths:
+                raise ValueError(
+                    "Monthly sea_level_sq and daily sea_level with explicit time bounds "
+                    "are both required for zossq"
+                )
+
+            def open_stream(paths, variables):
+                return xr.open_mfdataset(
+                    paths,
+                    engine="netcdf4",
+                    decode_cf=False,
+                    combine="nested",
+                    concat_dim="time",
+                    chunks={},
+                    preprocess=partial(
+                        _prepare_sea_level_stream,
+                        variables=variables,
+                        units=units,
+                        calendar=calendar,
+                    ),
+                    data_vars="minimal",
+                    coords="minimal",
+                    compat="equals",
+                    join="exact",
+                ).chunk({"time": 31})
+
+            monthly = open_stream(monthly_paths, monthly_vars)
+            daily = open_stream(daily_paths, daily_vars).rename(
+                {"time": "daily_time", "time_bnds": "daily_time_bnds", "nv": "daily_nv"}
+            )
+            daily.daily_time.attrs["bounds"] = "daily_time_bnds"
+
+        self.ds = xr.merge([monthly, daily], join="exact")
+        self._normalize_missing_values_early()
+
     def select_and_process_variables(self):
         """Select and process variables for the CMOR output."""
         calc = self.mapping[self.cmor_name]["calculation"]
@@ -218,7 +342,11 @@ class Ocean_CMORiser(CMORiser):
                 if dim in axes_rename_map
             ]
         )
-        self.load_dataset(required_vars=required)
+        daily_vars = self.mapping[self.cmor_name].get("daily_model_variables")
+        if daily_vars:
+            self._load_daily_model_variables(required_vars, daily_vars)
+        else:
+            self.load_dataset(required_vars=required)
 
         # Remove spurious time dimensions from spatial bounds and coordinates
         # Note sure this is required for ocean data, but we had some issues with this for some variables in the past, so we'll keep it here for now.
@@ -496,6 +624,12 @@ class Ocean_CMORiser(CMORiser):
 
         cmor_attrs = self.vocab.variable
         self._apply_cmor_variable_attributes(cmor_attrs)
+        calculation_comment = self.mapping[self.cmor_name]["calculation"].get("comment")
+        if calculation_comment:
+            attrs = self.ds[self.cmor_name].attrs
+            attrs["comment"] = " ".join(
+                filter(None, [attrs.get("comment"), calculation_comment])
+            )
         self._drop_stale_range_attributes(cmor_attrs)
         # CMIP7 tables don't carry a per-variable "type" (unlike CMIP6), so
         # falling back to a hardcoded "double" here silently upcasts every

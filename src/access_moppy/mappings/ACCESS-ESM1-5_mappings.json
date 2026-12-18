@@ -6328,8 +6328,19 @@
                 "sea_level"
             ],
             "calculation": {
-                "type": "direct",
-                "formula": "sea_level"
+                "type": "formula",
+                "partitionable": true,
+                "operation": "calc_zos",
+                "args": [
+                    "sea_level",
+                    {
+                        "operation": "load_ressource_data",
+                        "args": [
+                            {"literal": "fx.areacello_ACCESS-ESM.nc"},
+                            {"literal": "areacello"}
+                        ]
+                    }
+                ]
             },
             "CF standard Name": "",
             "model_variable_units": {
@@ -6339,21 +6350,27 @@
         "zossq": {
             "dimensions": {
                 "time": "time",
-                "yh": "latitude",
-                "xh": "longitude"
+                "yt_ocean": "latitude",
+                "xt_ocean": "longitude"
             },
             "units": "m2",
             "positive": null,
             "model_variables": [
-                "sea_level_sq"
+                "sea_level_sq",
+                "sea_level"
+            ],
+            "daily_model_variables": [
+                "sea_level"
             ],
             "calculation": {
-                "type": "direct",
-                "formula": "sea_level_sq"
+                "type": "dataset_function",
+                "function": "calc_zossq",
+                "comment": "Approximate monthly mean square of dynamic sea level, corrected using daily effective sea level and its area-weighted ocean mean. Archived within-day variability is retained; the covariance with subdaily global sea-level fluctuations cannot be recovered."
             },
             "CF standard Name": "",
             "model_variable_units": {
-                "sea_level_sq": "m2"
+                "sea_level_sq": "m2",
+                "sea_level": "m"
             }
         },
         "zostoga": {

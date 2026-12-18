@@ -1,9 +1,176 @@
 #!/usr/bin/env python
 import logging
+from datetime import timedelta
 
+import cftime
+import numpy as np
 import xarray as xr
 
+from access_moppy.derivations.calc_utils import load_ressource_data
+
 logger = logging.getLogger(__name__)
+
+
+def calc_zos(sea_level: xr.DataArray, area: xr.DataArray) -> xr.DataArray:
+    """Remove the wet-cell area-weighted mean from each sea-level record.
+
+    MOM5's effective sea level includes pressure/ice loading. Keep that
+    diagnostic and remove its spatially uniform offset separately at each
+    time. Use the same area as the published areacello, and float64 throughout
+    the calculation to avoid losing precision when subtracting the mean.
+    """
+    if set(area.dims) != set(sea_level.dims) - {"time", "daily_time"}:
+        raise ValueError("Sea level and areacello must use the same horizontal grid")
+    sea_level, area = xr.align(sea_level, area, join="exact")
+    wet = np.isfinite(area) & (area > 0)
+    if not wet.any().compute().item():
+        raise ValueError("areacello contains no positive finite ocean cell areas")
+    height = sea_level.astype(np.float64).where(wet & np.isfinite(sea_level))
+    weights = area.astype(np.float64).where(wet, 0)
+    return (height - height.weighted(weights).mean(dim=area.dims)).astype(
+        sea_level.dtype
+    )
+
+
+def _time_bounds(ds: xr.Dataset, time_dim: str) -> xr.DataArray:
+    """Return the original, explicitly provided bounds for a time stream."""
+    if time_dim not in ds.coords:
+        raise ValueError(f"Sea-level stream requires a {time_dim} coordinate")
+    time = ds[time_dim]
+    name = time.attrs.get("bounds") or next(
+        (
+            candidate
+            for candidate in (f"{time_dim}_bnds", f"{time_dim}_bounds")
+            if candidate in ds
+        ),
+        f"{time_dim}_bnds",
+    )
+    if name not in ds:
+        raise ValueError(f"Sea-level stream requires explicit {time_dim} bounds")
+    bounds = ds[name]
+    other_dims = set(bounds.dims) - {time_dim}
+    if len(other_dims) != 1 or time_dim not in bounds.dims:
+        raise ValueError(f"Invalid {name} dimensions: {bounds.dims}")
+    bounds_dim = other_dims.pop()
+    if bounds.sizes[bounds_dim] != 2 or not time.size:
+        raise ValueError(f"Invalid or empty {name} intervals")
+    return bounds.transpose(time_dim, bounds_dim)
+
+
+def _time_dates(var: xr.DataArray, time: xr.DataArray) -> tuple[np.ndarray, str]:
+    """Read CF dates using the bounds' own units or those of their time axis."""
+    values = var.values
+    if not values.size:
+        raise ValueError(f"Empty CF time values for {var.name}")
+    sample = values.flat[0]
+    calendar = (
+        var.attrs.get("calendar")
+        or var.encoding.get("calendar")
+        or time.attrs.get("calendar")
+        or time.attrs.get("calendar_type")
+        or time.encoding.get("calendar")
+        or getattr(sample, "calendar", "standard")
+    )
+    # MOM5's old uppercase GREGORIAN convention is interpreted as proleptic
+    # Gregorian in the CMORiser's calendar handling.
+    calendar = "proleptic_gregorian" if calendar == "GREGORIAN" else calendar.lower()
+    calendar = cftime.datetime(1, 1, 1, calendar=calendar).calendar
+    if isinstance(sample, cftime.datetime):
+        return values, calendar
+    units = (
+        var.attrs.get("units")
+        or var.encoding.get("units")
+        or time.attrs.get("units")
+        or time.encoding.get("units")
+    )
+    if np.issubdtype(values.dtype, np.datetime64):
+        values, units, _ = xr.coding.times.encode_cf_datetime(values, calendar=calendar)
+    if not units or not np.isfinite(values).all():
+        raise ValueError(f"Invalid CF time values or units for {var.name}")
+    return np.asarray(cftime.num2date(values, units, calendar)), calendar
+
+
+def _is_calendar_month(start, end) -> bool:
+    next_year = start.year + (start.month == 12)
+    next_month = start.month % 12 + 1
+    return start.day == 1 and end == start.replace(year=next_year, month=next_month)
+
+
+def calc_zossq(ds: xr.Dataset, area: xr.DataArray | None = None) -> xr.Dataset:
+    """Approximate the monthly mean of squared, centred MOM5 sea level.
+
+    Q is the archived monthly mean of H**2 at model timesteps, H is daily
+    effective sea level, and G is its daily wet-cell area-weighted mean.
+    Q + mean((H-G)**2 - H**2) preserves the archived within-day variability
+    while correcting the between-day contribution. Subdaily covariance with
+    the global mean is unavailable from these archives (ACCESS-MOPPy #898).
+
+    The input dataset has Q on the original monthly ``time`` axis and H on
+    its independent ``daily_time`` axis. Both require original time bounds.
+    Daily data outside the monthly coverage is permissible; every archived
+    monthly record must be covered by exactly its complete set of daily means.
+    """
+    if area is None:
+        area = load_ressource_data("fx.areacello_ACCESS-ESM.nc", "areacello")
+    monthly = ds["zossq"].astype(np.float64)
+    daily = ds["sea_level"].astype(np.float64)
+    monthly_dates, monthly_calendar = _time_dates(_time_bounds(ds, "time"), ds.time)
+    daily_dates, daily_calendar = _time_dates(
+        _time_bounds(ds, "daily_time"), ds.daily_time
+    )
+    if monthly_calendar != daily_calendar:
+        raise ValueError("Monthly sea_level_sq and daily sea_level calendars differ")
+    if np.any(monthly_dates[1:, 0] < monthly_dates[:-1, 1]):
+        raise ValueError(
+            "Monthly sea_level_sq bounds are duplicated, unordered or overlapping"
+        )
+    monthly, daily, area = xr.align(monthly, daily, area, join="exact")
+    if set(monthly.dims) != set(area.dims) | {"time"}:
+        raise ValueError(
+            "Monthly sea_level_sq and areacello must use the same horizontal grid"
+        )
+    if set(daily.dims) != set(area.dims) | {"daily_time"}:
+        raise ValueError(
+            "Daily sea_level and areacello must use the same horizontal grid"
+        )
+    order = np.argsort(daily_dates[:, 0])
+    if not np.array_equal(order, np.arange(len(order))):
+        daily_dates = daily_dates[order]
+        daily = daily.isel(daily_time=order)
+    differences = calc_zos(daily, area) ** 2 - daily**2
+
+    corrections = []
+    for start, end in monthly_dates:
+        if not _is_calendar_month(start, end):
+            raise ValueError(
+                f"Monthly sea_level_sq bounds are not a calendar month: {start} to {end}"
+            )
+        lo, hi = np.searchsorted(daily_dates[:, 0], [start, end])
+        intervals = daily_dates[lo:hi]
+        if (
+            not len(intervals)
+            or intervals[0, 0] != start
+            or intervals[-1, 1] != end
+            or (lo > 0 and daily_dates[lo - 1, 1] > start)
+            or not np.all(intervals[1:, 0] == intervals[:-1, 1])
+            or not all(b - a == timedelta(days=1) for a, b in intervals)
+        ):
+            raise ValueError(
+                f"Daily sea_level must cover {start} to {end} with complete, "
+                "contiguous, non-overlapping daily bounds"
+            )
+        corrections.append(
+            differences.isel(daily_time=slice(lo, hi)).mean("daily_time", skipna=False)
+        )
+
+    correction = xr.concat(corrections, dim=monthly.time)
+    result = (monthly + correction).astype(ds["zossq"].dtype)
+    # Discard the auxiliary daily coordinate and its bounds from the output.
+    daily_bounds_dim = _time_bounds(ds, "daily_time").dims[1]
+    drop_dims = ["daily_time"]
+    if daily_bounds_dim not in _time_bounds(ds, "time").dims:
+        drop_dims.append(daily_bounds_dim)
+    return ds.drop_dims(drop_dims).assign(zossq=result)
 
 
 def calc_global_ave_ocean(var, rho_dzt, area_t):
