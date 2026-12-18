@@ -316,7 +316,12 @@ def _build_patterns(
                 # mixed legacy + per-variable configs also include packed-file
                 # fallbacks that do not need model variables; keep those usable
                 # for mapping entries that intentionally omit model_variables.
-                model_variables = var_entry.get("model_variables") or []
+                daily_vars = set(var_entry.get("daily_model_variables", ()))
+                model_variables = [
+                    mv
+                    for mv in (var_entry.get("model_variables") or [])
+                    if mv not in daily_vars
+                ]
                 if not model_variables:
                     unsubstitutable_globs.append(file_glob)
                     continue
@@ -710,6 +715,32 @@ def discover_files(
         if missing:
             total_expected = len(result) + len(missing)
             raise MissingInputFilesError(missing, total_expected)
+
+    # Some ocean products require a separate daily diagnostic as well as the
+    # archived monthly field. Discover the latter first so extra daily history
+    # cannot extend the requested output period (including for batch jobs).
+    daily_vars = var_entry.get("daily_model_variables")
+    if daily_vars and result:
+        daily_patterns = _build_patterns(
+            {"model_variables": daily_vars}, component, "day", file_discovery_cfg
+        )
+        years = [y for p in result if (y := _extract_year_from_path(p)) is not None]
+        lo = min(years) if years else start_year
+        hi = max(years) if years else end_year
+        daily_paths = set()
+        for pattern in daily_patterns:
+            for match in _glob.glob(str(input_root / pattern)):
+                path = Path(match)
+                year = _extract_year_from_path(path)
+                if year is None or (
+                    (lo is None or lo <= year) and (hi is None or year <= hi)
+                ):
+                    daily_paths.add(path)
+        if not daily_paths:
+            raise FileDiscoveryError(
+                f"'{compound_name}' requires daily inputs {daily_vars} in its monthly coverage"
+            )
+        result = sorted(set(result) | daily_paths)
 
     return result
 
