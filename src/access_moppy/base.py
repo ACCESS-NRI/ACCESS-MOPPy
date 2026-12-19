@@ -226,9 +226,6 @@ def _preprocess_open_mfdataset(
         # Requested coordinates are retained alongside the data variables
         # (see the xarray-input branch in ``CMORiser.load_dataset`` for why).
         ds = ds[list(required_vars & (set(ds.data_vars) | set(ds.coords)))]
-    if input_preprocess:
-        ds = custom_functions[input_preprocess](ds)
-
     # Canonicalize UM auxiliary time dimensions (time_0/time_1) to a single
     # "time" axis when the selected variables use exactly one such axis. Keep
     # that primary axis and drop the unused one.
@@ -304,6 +301,8 @@ def _preprocess_open_mfdataset(
     ]
     if aux_time_coords:
         ds = ds.drop_vars(aux_time_coords)
+    if input_preprocess:
+        ds = custom_functions[input_preprocess](ds)
     # Retain each file's auxiliary calculation coordinates through concatenation.
     # With compat="override", xarray otherwise silently keeps the first file's
     # static values, even when the coordinates differ in subsequent files.

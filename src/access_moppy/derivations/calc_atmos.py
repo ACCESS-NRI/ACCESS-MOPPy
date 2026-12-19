@@ -121,7 +121,15 @@ def co2_to_plev19(tracer, model_pressure, heaviside):
     return co2.astype(tracer.dtype)
 
 
-def _validate_near_surface_co2_metadata(tracer, theta_height):
+def _validate_near_surface_co2_input(tracer, theta_height):
+    level_dim = "model_theta_level_number"
+    if set(tracer.dims) != {"time", level_dim, "lat", "lon"}:
+        raise ValueError("Near-surface CO2 needs the tracer on the UM theta-level grid")
+    if set(theta_height.dims) not in ({level_dim}, {"time", level_dim}):
+        raise ValueError(
+            "Near-surface CO2 needs theta_level_height on the theta-level axis, "
+            "optionally repeated along time"
+        )
     if tracer.attrs.get("units") not in {"1", "kg kg-1", "kg/kg"}:
         raise ValueError("Near-surface CO2 needs tracer mass mixing ratio units")
     if (
@@ -141,7 +149,7 @@ def prepare_near_surface_co2_inputs(ds):
             raise ValueError(
                 f"Required native input '{name}' not found for near-surface CO2"
             )
-    _validate_near_surface_co2_metadata(ds[names[0]], ds[names[1]])
+    _validate_near_surface_co2_input(ds[names[0]], ds[names[1]])
 
     # The raw loader deliberately disables CF decoding. Once xarray combines
     # files, only one set of attributes survives. Decode these fields now so
@@ -158,9 +166,7 @@ def co2_near_surface(tracer, theta_height):
     CMIP near-surface product.
     """
     level_dim = "model_theta_level_number"
-    if set(tracer.dims) != {"time", level_dim, "lat", "lon"}:
-        raise ValueError("Near-surface CO2 needs the tracer on the UM theta-level grid")
-    _validate_near_surface_co2_metadata(tracer, theta_height)
+    _validate_near_surface_co2_input(tracer, theta_height)
     if theta_height.dims != (level_dim,) or theta_height.size == 0:
         raise ValueError("Near-surface CO2 needs a one-dimensional theta_level_height")
     if not theta_height.get_index(level_dim).equals(tracer.get_index(level_dim)):

@@ -210,12 +210,19 @@ def test_co2_mapping_runs_through_atmosphere_processing(tmp_path):
         "dataset",
         "files",
         "reordered-files",
+        "repeated-height-files",
+        "aux-time-files",
         "changing-dataset",
         "changing-files",
         "missing-height",
         "bad-height-units-files",
         "bad-height-positive-files",
         "bad-tracer-units-files",
+        "bad-height-dims-files",
+        "missing-tracer-level-files",
+        "missing-tracer-lat-files",
+        "missing-tracer-lon-files",
+        "missing-tracer-time-files",
         "different-fill-files",
         "different-missing-files",
         "packed-files",
@@ -295,12 +302,32 @@ def test_cmip7_near_surface_co2_write(tmp_path, parent_experiment_config, input_
                 )
             if i == 1 and input_case == "reordered-files":
                 month = month.isel({level: [2, 1, 0]})
+            if i == 1 and input_case == "repeated-height-files":
+                month = month.assign_coords(
+                    theta_level_height=month.theta_level_height.expand_dims(
+                        time=month.sizes["time"]
+                    )
+                )
+            if i == 1 and input_case == "aux-time-files":
+                month = month.rename({"time": "time_0", "time_bnds": "time_0_bnds"})
+                month.time_0.attrs["bounds"] = "time_0_bnds"
             if i == 1 and input_case == "bad-height-units-files":
                 month.theta_level_height.attrs["units"] = "km"
             if i == 1 and input_case == "bad-height-positive-files":
                 month.theta_level_height.attrs["positive"] = "down"
             if i == 1 and input_case == "bad-tracer-units-files":
                 month.fld_s00i252.attrs["units"] = "mol mol-1"
+            if i == 1 and input_case == "bad-height-dims-files":
+                month = month.assign_coords(
+                    theta_level_height=month.theta_level_height.isel(
+                        {level: 0}, drop=True
+                    )
+                )
+            if i == 1 and input_case.startswith("missing-tracer-"):
+                dim = input_case.removeprefix("missing-tracer-").removesuffix("-files")
+                month["fld_s00i252"] = month.fld_s00i252.isel(
+                    {level if dim == "level" else dim: 0}, drop=True
+                )
             if i == 1 and input_case in {
                 "different-fill-files",
                 "different-missing-files",
@@ -362,7 +389,14 @@ def test_cmip7_near_surface_co2_write(tmp_path, parent_experiment_config, input_
                 if input_case.startswith("bad-height")
                 else "mass mixing ratio units"
             )
+            if input_case == "bad-height-dims-files":
+                match = "theta_level_height on the theta-level axis"
             with pytest.raises(ValueError, match=match):
+                cmoriser.run(write_output=True)
+            assert not list((tmp_path / "out").glob("*.nc"))
+            return
+        if input_case.startswith("missing-tracer-"):
+            with pytest.raises(ValueError, match="tracer on the UM theta-level grid"):
                 cmoriser.run(write_output=True)
             assert not list((tmp_path / "out").glob("*.nc"))
             return
