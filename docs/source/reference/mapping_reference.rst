@@ -196,6 +196,19 @@ the requested vocabulary; it does not select or mask the native data.
 ``table.variable`` name. Bare-name inspection raises ``ValueError`` when more
 than one recipe exists for that name.
 
+Atmosphere formulas can list time-invariant native auxiliary input coordinates in
+``input_coordinates``. These are retained when selecting variables and are
+available as formula operands, without being treated as separate diagnostics
+for file discovery or copied to output. For example, the ACCESS-ESM1-6
+``Emon.co2s`` recipe uses ``theta_level_height`` to select the lowest model
+level of the monthly CO₂ tracer.
+
+The optional ``input_preprocess`` field names a registered function that runs
+on every selected native file before concatenation, or on an explicitly
+supplied xarray dataset. The ``Emon.co2s`` recipe uses this to validate native
+units and decode the tracer and height using each file's CF missing-value and
+packing attributes before combining time steps.
+
 Annual wood-product carbon fluxes
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 

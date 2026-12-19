@@ -86,6 +86,7 @@ def test_load_model_mappings_esm1_6_success():
         ("Amon.prra", ["fld_s05i214"]),
         ("AERmon.od550dust", ["fld_s02i285"]),
         ("AERmon.ztp", ["fld_s30i453", "fld_s00i033"]),
+        ("Emon.co2s", ["fld_s00i252"]),
     ],
 )
 def test_esm16_new_monthly_mappings(compound_name, model_variables):
@@ -109,7 +110,8 @@ def test_esm16_new_monthly_mappings(compound_name, model_variables):
         "Eday.od550dust",
         "Amon.fco2fos",
         "LImon.hfdsn",
-        "Emon.co2s",
+        "Amon.co2s",
+        "Eday.co2s",
     ],
 )
 def test_esm16_new_mappings_do_not_claim_other_products(compound_name):
@@ -123,6 +125,7 @@ def test_esm16_new_mappings_do_not_claim_other_products(compound_name):
         ("atmos.prra.tavg-u-hxy-u.mon.GLB", "Amon.prra"),
         ("aerosol.od550dust.tavg-u-hxy-u.mon.GLB", "AERmon.od550dust"),
         ("atmos.ztp.tavg-u-hxy-u.mon.GLB", "AERmon.ztp"),
+        ("atmos.co2.tavg-h2m-hxy-u.mon.GLB", "Emon.co2s"),
     ],
 )
 def test_esm16_new_mappings_resolve_cmip7_alias(branded_name, legacy_name):
@@ -180,6 +183,21 @@ def test_co23d_model_level_mapping(model_id):
     assert entry["zaxis"]["type"] == "hybrid_height"
     assert entry["calculation"]["function"] == "level_to_height"
     assert entry["units"] == "kg kg-1"
+
+
+@pytest.mark.unit
+def test_near_surface_co2_mapping_is_specific_to_esm16_and_vocabulary_units():
+    cmip7_name = "atmos.co2.tavg-h2m-hxy-u.mon.glb"
+    assert load_model_mappings("Emon.co2s", "ACCESS-ESM1-5") == {}
+    assert load_model_mappings("Emon.co2s", "ACCESS-ESM1-6")["co2s"]["units"] == "1e-06"
+    for name in (cmip7_name, "Emon.co2s"):
+        mapping = load_model_mappings(name, "ACCESS-ESM1-6", cmip_version="CMIP7")[
+            "co2s"
+        ]
+        assert mapping["units"] == "1E-06"
+        assert mapping["calculation"]["operation"] == "co2_near_surface"
+        assert mapping["input_coordinates"] == ["theta_level_height"]
+        assert mapping["dimensions"] == {"time": "time", "lat": "lat", "lon": "lon"}
 
 
 @pytest.mark.unit

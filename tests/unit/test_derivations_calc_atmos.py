@@ -11,8 +11,77 @@ from access_moppy.derivations.calc_atmos import (
     cl_level_to_height,
     cli_level_to_height,
     clw_level_to_height,
+    co2_near_surface,
     co2_to_plev19,
 )
+
+
+def _near_surface_co2_inputs():
+    level = "model_theta_level_number"
+    tracer = xr.DataArray(
+        np.array(
+            [[[[0.0006, np.nan]], [[0.0007, 0.0008]], [[0.0009, 0.001]]]],
+            dtype=np.float32,
+        ),
+        dims=("time", level, "lat", "lon"),
+        coords={"time": [15.5], level: [1, 2, 3], "lat": [0.0], "lon": [0.0, 180.0]},
+        attrs={"units": "1"},
+    ).chunk({level: 1})
+    height = xr.DataArray(
+        [20.00033771, 80.00135083, 179.99911388],
+        dims=level,
+        coords={level: tracer[level]},
+        attrs={"units": "m", "positive": "up"},
+    )
+    return tracer, height
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("order", [[0, 1, 2], [2, 1, 0], [1, 0, 2]])
+def test_co2_near_surface_selects_lowest_height_lazily(order):
+    tracer, height = _near_surface_co2_inputs()
+    level = "model_theta_level_number"
+    result = co2_near_surface(tracer.isel({level: order}), height.isel({level: order}))
+    assert isinstance(result.data, da.Array)
+    assert result.dtype == np.float32
+    assert result.dims == ("time", "lat", "lon")
+    assert set(result.coords) == {"time", "lat", "lon"}
+    for coord in result.coords:
+        xr.testing.assert_identical(result[coord], tracer[coord])
+    np.testing.assert_allclose(
+        result.compute(), [[[0.0006 * 28.97 / 44.01 * 1e6, np.nan]]]
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "heights,match",
+    [
+        ([20, 20, 80], "finite, unique"),
+        ([20, np.nan, 80], "finite, unique"),
+        ([20, 80, np.inf], "finite, unique"),
+        ([80, 180, 320], "nominal 20 m"),
+    ],
+)
+def test_co2_near_surface_rejects_bad_height_values(heights, match):
+    tracer, height = _near_surface_co2_inputs()
+    with pytest.raises(ValueError, match=match):
+        co2_near_surface(tracer, height.copy(data=heights))
+
+
+@pytest.mark.unit
+def test_co2_near_surface_rejects_unsuitable_tracer_and_coordinate():
+    tracer, height = _near_surface_co2_inputs()
+    with pytest.raises(ValueError, match="UM theta-level grid"):
+        co2_near_surface(tracer.isel(model_theta_level_number=0), height)
+    with pytest.raises(ValueError, match="mass mixing ratio"):
+        co2_near_surface(tracer.assign_attrs(units="mol mol-1"), height)
+    with pytest.raises(ValueError, match="one-dimensional"):
+        co2_near_surface(tracer, height.expand_dims(time=[0]))
+    with pytest.raises(ValueError, match="same levels"):
+        co2_near_surface(tracer, height.isel(model_theta_level_number=slice(1, None)))
+    with pytest.raises(ValueError, match="metres"):
+        co2_near_surface(tracer, height.assign_attrs(units="km"))
 
 
 @pytest.mark.unit

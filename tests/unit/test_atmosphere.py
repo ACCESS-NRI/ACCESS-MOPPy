@@ -17,6 +17,7 @@ Covers bug fixes in select_and_process_variables() and update_attributes():
 import warnings
 from unittest.mock import MagicMock, patch
 
+import netCDF4
 import numpy as np
 import pandas as pd
 import pytest
@@ -27,6 +28,7 @@ from access_moppy.base import CMORiser
 from access_moppy.derivations.calc_atmos import PLEV19_PA
 from access_moppy.derivations.calc_land import calc_tsl
 from access_moppy.driver import ACCESS_ESM_CMORiser
+from access_moppy.qc.cmip7 import validate_cmip7_output_detailed
 from access_moppy.utilities import get_bundled_resource_path, load_model_mappings
 from access_moppy.vocabulary_processors import CMIP6Vocabulary
 
@@ -203,7 +205,239 @@ def test_co2_mapping_runs_through_atmosphere_processing(tmp_path):
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    "compound_name,stash,level,table_level,height,sigma",
+    "input_case",
+    [
+        "dataset",
+        "files",
+        "reordered-files",
+        "repeated-height-files",
+        "aux-time-files",
+        "changing-dataset",
+        "changing-files",
+        "missing-height",
+        "bad-height-units-files",
+        "bad-height-positive-files",
+        "bad-tracer-units-files",
+        "bad-height-dims-files",
+        "missing-tracer-level-files",
+        "missing-tracer-lat-files",
+        "missing-tracer-lon-files",
+        "missing-tracer-time-files",
+        "different-fill-files",
+        "different-missing-files",
+        "packed-files",
+    ],
+)
+def test_cmip7_near_surface_co2_write(tmp_path, parent_experiment_config, input_case):
+    level = "model_theta_level_number"
+    time = [15.5, 45.0]
+    lat = [-45.0, 45.0]
+    lon = [0.0, 180.0]
+    # Reversed theta levels, with a native missing value on the lowest level.
+    tracer = np.full((2, 3, 2, 2), 0.0008, dtype=np.float32)
+    lowest = np.array(
+        [
+            [[0.00044, 0.00045], [0.00046, 1e20]],
+            [[0.00048, 0.00049], [0.00050, 0.00051]],
+        ],
+        dtype=np.float32,
+    )
+    if input_case in {
+        "different-fill-files",
+        "different-missing-files",
+        "packed-files",
+    }:
+        lowest[1, 0, 0] = np.float32(1e20)
+    tracer[:, 2] = lowest
+    native = xr.Dataset(
+        {
+            "fld_s00i252": (
+                ("time", level, "lat", "lon"),
+                tracer,
+                {
+                    "units": "1",
+                    "standard_name": "mass_fraction_of_carbon_dioxide_in_air",
+                    "_FillValue": np.float32(1e20),
+                    "cell_methods": "time: mean",
+                },
+            ),
+            "time_bnds": (("time", "bnds"), [[0.0, 31.0], [31.0, 59.0]]),
+        },
+        coords={
+            "time": (
+                "time",
+                time,
+                {
+                    "units": "days since 1850-01-01",
+                    "calendar": "proleptic_gregorian",
+                    "bounds": "time_bnds",
+                },
+            ),
+            level: [3, 2, 1],
+            "theta_level_height": (
+                level,
+                [179.99911388, 80.00135083, 20.00033771],
+                {"units": "m", "positive": "up"},
+            ),
+            "lat": lat,
+            "lon": lon,
+        },
+    )
+    input_data = native.chunk()
+    if input_case == "changing-dataset":
+        height = native.theta_level_height
+        input_data = native.assign_coords(
+            theta_level_height=xr.concat([height, height + 1], dim=native.time)
+        ).chunk()
+    if input_case == "missing-height":
+        input_data = native.drop_vars("theta_level_height")
+    if input_case.endswith("files"):
+        input_data = []
+        for i in range(2):
+            path = tmp_path / f"model.pa-18500{i + 1}_mon.nc"
+            month = native.isel(time=slice(i, i + 1))
+            if i == 1 and input_case == "changing-files":
+                month = month.assign_coords(
+                    theta_level_height=month.theta_level_height + 1
+                )
+            if i == 1 and input_case == "reordered-files":
+                month = month.isel({level: [2, 1, 0]})
+            if i == 1 and input_case == "repeated-height-files":
+                month = month.assign_coords(
+                    theta_level_height=month.theta_level_height.expand_dims(
+                        time=month.sizes["time"]
+                    )
+                )
+            if i == 1 and input_case == "aux-time-files":
+                month = month.rename({"time": "time_0", "time_bnds": "time_0_bnds"})
+                month.time_0.attrs["bounds"] = "time_0_bnds"
+            if i == 1 and input_case == "bad-height-units-files":
+                month.theta_level_height.attrs["units"] = "km"
+            if i == 1 and input_case == "bad-height-positive-files":
+                month.theta_level_height.attrs["positive"] = "down"
+            if i == 1 and input_case == "bad-tracer-units-files":
+                month.fld_s00i252.attrs["units"] = "mol mol-1"
+            if i == 1 and input_case == "bad-height-dims-files":
+                month = month.assign_coords(
+                    theta_level_height=month.theta_level_height.isel(
+                        {level: 0}, drop=True
+                    )
+                )
+            if i == 1 and input_case.startswith("missing-tracer-"):
+                dim = input_case.removeprefix("missing-tracer-").removesuffix("-files")
+                month["fld_s00i252"] = month.fld_s00i252.isel(
+                    {level if dim == "level" else dim: 0}, drop=True
+                )
+            if i == 1 and input_case in {
+                "different-fill-files",
+                "different-missing-files",
+            }:
+                month["fld_s00i252"] = month.fld_s00i252.where(
+                    month.fld_s00i252 != np.float32(1e20), np.float32(-9999)
+                )
+                attr = (
+                    "_FillValue"
+                    if input_case == "different-fill-files"
+                    else "missing_value"
+                )
+                month.fld_s00i252.attrs[attr] = np.float32(-9999)
+            encoding = {}
+            if i == 1 and input_case == "packed-files":
+                month["fld_s00i252"] = month.fld_s00i252.where(
+                    month.fld_s00i252 != np.float32(1e20)
+                )
+                month.fld_s00i252.attrs.pop("_FillValue", None)
+                encoding["fld_s00i252"] = {
+                    "dtype": "int16",
+                    "scale_factor": 1e-7,
+                    "add_offset": 0.0004,
+                    "_FillValue": -32768,
+                }
+            month.to_netcdf(path, encoding=encoding)
+            input_data.append(path)
+    with ACCESS_ESM_CMORiser(
+        input_data=input_data,
+        compound_name="atmos.co2.tavg-h2m-hxy-u.mon.glb",
+        cmip_version="CMIP7",
+        source_id="ACCESS-ESM1-6",
+        experiment_id="historical",
+        variant_label="r1i1p1f1",
+        parent_info={
+            **parent_experiment_config,
+            "parent_source_id": "ACCESS-ESM1-6",
+            "parent_mip_era": "CMIP7",
+        },
+        output_path=tmp_path / "out",
+        validate_frequency=False,
+        enable_resampling=False,
+    ) as cmoriser:
+        if input_case.startswith("changing"):
+            with pytest.raises(
+                ValueError, match="theta_level_height.*changes across time"
+            ):
+                cmoriser.run()
+            return
+        if input_case == "missing-height":
+            with pytest.raises(
+                ValueError, match="Required native input.*theta_level_height"
+            ):
+                cmoriser.run()
+            return
+        if input_case.startswith("bad-"):
+            match = (
+                "metres, positive up"
+                if input_case.startswith("bad-height")
+                else "mass mixing ratio units"
+            )
+            if input_case == "bad-height-dims-files":
+                match = "theta_level_height on the theta-level axis"
+            with pytest.raises(ValueError, match=match):
+                cmoriser.run(write_output=True)
+            assert not list((tmp_path / "out").glob("*.nc"))
+            return
+        if input_case.startswith("missing-tracer-"):
+            with pytest.raises(ValueError, match="tracer on the UM theta-level grid"):
+                cmoriser.run(write_output=True)
+            assert not list((tmp_path / "out").glob("*.nc"))
+            return
+        cmoriser.run(write_output=True)
+        files = cmoriser.written_files
+    assert len(files) == 1
+    with netCDF4.Dataset(files[0]) as nc:
+        field = nc["co2"]
+        assert field.dimensions == ("time", "lat", "lon")
+        assert level not in nc.dimensions
+        assert "theta_level_height" not in nc.variables
+        assert field.units == "1E-06"
+        assert field.standard_name == "mole_fraction_of_carbon_dioxide_in_air"
+        assert "20 m" in field.comment and "2 m" in field.comment
+        assert "28.97/44.01" in field.comment and "1e6" in field.comment
+        assert "fld_s00i252" in field.comment
+        assert "height" in field.coordinates.split()
+        assert nc["height"][:].item() == 2
+        assert nc["height"].units == "m"
+        np.testing.assert_array_equal(nc["lat"][:], lat)
+        np.testing.assert_array_equal(nc["lon"][:], lon)
+        np.testing.assert_array_equal(nc["time"][:], time)
+        np.testing.assert_array_equal(nc["time_bnds"][:], native.time_bnds.values)
+        expected = np.where(lowest == np.float32(1e20), np.nan, lowest) * (
+            28.97 / 44.01 * 1e6
+        )
+        actual = field[:]
+        np.testing.assert_allclose(actual.filled(np.nan), expected)
+        np.testing.assert_array_equal(actual.mask, np.isnan(expected))
+    qc = validate_cmip7_output_detailed(files[0])
+    assert qc.passed and qc.warning is None
+    assert qc.variable_id == "co2"
+    assert qc.units == "1E-06"
+    assert qc.allowed_min == 0.0 and qc.allowed_max == 20000.0
+    assert qc.observed_min == pytest.approx(np.nanmin(expected))
+    assert qc.observed_max == pytest.approx(np.nanmax(expected))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "compound_name,stash,level,table_level,height,sigma,units",
     [
         (
             "AERmon.phalf",
@@ -212,6 +446,7 @@ def test_co2_mapping_runs_through_atmosphere_processing(tmp_path):
             "alevhalf",
             "rho_level_height",
             "sigma_rho",
+            "Pa",
         ),
         (
             "Amon.pfull",
@@ -220,11 +455,21 @@ def test_co2_mapping_runs_through_atmosphere_processing(tmp_path):
             "alevel",
             "theta_level_height",
             "sigma_theta",
+            "Pa",
+        ),
+        (
+            "Emon.co23D",
+            "fld_s00i252",
+            "model_theta_level_number",
+            "alevel",
+            "theta_level_height",
+            "sigma_theta",
+            "kg kg-1",
         ),
     ],
 )
-def test_pressure_on_model_levels_runs_through_atmosphere_processing(
-    tmp_path, compound_name, stash, level, table_level, height, sigma
+def test_model_levels_run_through_atmosphere_processing(
+    tmp_path, compound_name, stash, level, table_level, height, sigma, units
 ):
     # Dask-backed input, as loaded from UM files: the old formula mapping
     # passed a DataArray to level_to_height and failed on `"..." in da`.
@@ -244,7 +489,7 @@ def test_pressure_on_model_levels_runs_through_atmosphere_processing(
     vocab = MagicMock()
     vocab.variable = {
         "dimensions": ["longitude", "latitude", table_level, "time"],
-        "units": "Pa",
+        "units": units,
     }
     vocab.axes = {
         "longitude": {"out_name": "lon"},
@@ -274,6 +519,7 @@ def test_pressure_on_model_levels_runs_through_atmosphere_processing(
     np.testing.assert_allclose(cmoriser.ds["lev"], [10.0, 50.0, 130.0])
     assert cmoriser.ds["b"].dims == ("lev",)
     assert cmoriser.ds["orog"].dims == ("lat", "lon")
+    np.testing.assert_allclose(cmoriser.ds[cmor_name], 1.0)
 
 
 @pytest.fixture(

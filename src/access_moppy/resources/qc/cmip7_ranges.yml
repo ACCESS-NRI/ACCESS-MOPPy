@@ -167,6 +167,11 @@ variables:
     default:
       min: 0.0
       max: 0.02
+  co2s:
+    units: '1E-06'
+    default:
+      min: 0.0
+      max: 20000.0
   cropFrac:
     units: '%'
     default:

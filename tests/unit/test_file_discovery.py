@@ -305,6 +305,25 @@ class TestDiscoverFiles:
             "access-esm1p6.um7p3.2d.fld_s03i236.1mon.mean.1851.nc",
         ]
 
+    @pytest.mark.parametrize(
+        "compound_name", ["Emon.co2s", "atmos.co2.tavg-h2m-hxy-u.mon.glb"]
+    )
+    def test_monthly_near_surface_co2_discovery(self, tmp_path, compound_name):
+        monthly = "aiihca.pa-185001_mon.nc"
+        tracer = "access-esm1p6.um7p3.3d.fld_s00i252.1mon.mean.1851.nc"
+        archive = self._make_archive(
+            tmp_path,
+            [
+                ("output000/atmosphere/netCDF", monthly),
+                ("output001/atmosphere", tracer),
+                ("output001/atmosphere", tracer.replace("1mon", "1day")),
+                ("output001/atmosphere", tracer.replace("fld_s00i252", "fld_s00i408")),
+            ],
+        )
+        assert [
+            p.name for p in discover_files(archive, compound_name, "ACCESS-ESM1-6")
+        ] == [monthly, tracer]
+
     def test_snc_selects_discovery_stream_for_cmip_version(self, tmp_path):
         monthly = "aiihca.pa-185001_mon.nc"
         daily = "aiihca.pe-185001_dai.nc"

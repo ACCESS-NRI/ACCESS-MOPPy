@@ -1667,6 +1667,32 @@
                 "fld_s30i207": "m"
             }
         },
+        "co2s": {
+            "supported_compound_names": ["Emon.co2s"],
+            "CF standard Name": "mole_fraction_of_carbon_dioxide_in_air",
+            "dimensions": {
+                "time": "time",
+                "lat": "lat",
+                "lon": "lon"
+            },
+            "units": "1e-06",
+            "mapping_overrides": {
+                "CMIP7": {"units": "1E-06"}
+            },
+            "positive": null,
+            "model_variables": ["fld_s00i252"],
+            "input_coordinates": ["theta_level_height"],
+            "input_preprocess": "prepare_near_surface_co2_inputs",
+            "calculation": {
+                "type": "formula",
+                "operation": "co2_near_surface",
+                "operands": ["fld_s00i252", "theta_level_height"]
+            },
+            "model_variable_units": {
+                "fld_s00i252": "1"
+            },
+            "comment": "Near-surface estimate from monthly simulated fld_s00i252 on the lowest UM hybrid theta level (nominally 20 m; local height above ground depends on terrain). This estimates the requested 2 m field using model-level air. Mass mixing ratio converted to mol mol-1 using 28.97/44.01, then multiplied by 1e6 for ppm storage."
+        },
         "co23D": {
             "dimensions": {
                 "time": "time",
