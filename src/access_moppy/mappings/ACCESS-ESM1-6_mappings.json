@@ -1682,6 +1682,7 @@
             "positive": null,
             "model_variables": ["fld_s00i252"],
             "input_coordinates": ["theta_level_height"],
+            "input_preprocess": "prepare_near_surface_co2_inputs",
             "calculation": {
                 "type": "formula",
                 "operation": "co2_near_surface",

@@ -28,6 +28,7 @@ from access_moppy.base import CMORiser
 from access_moppy.derivations.calc_atmos import PLEV19_PA
 from access_moppy.derivations.calc_land import calc_tsl
 from access_moppy.driver import ACCESS_ESM_CMORiser
+from access_moppy.qc.cmip7 import validate_cmip7_output_detailed
 from access_moppy.utilities import get_bundled_resource_path, load_model_mappings
 from access_moppy.vocabulary_processors import CMIP6Vocabulary
 
@@ -212,6 +213,12 @@ def test_co2_mapping_runs_through_atmosphere_processing(tmp_path):
         "changing-dataset",
         "changing-files",
         "missing-height",
+        "bad-height-units-files",
+        "bad-height-positive-files",
+        "bad-tracer-units-files",
+        "different-fill-files",
+        "different-missing-files",
+        "packed-files",
     ],
 )
 def test_cmip7_near_surface_co2_write(tmp_path, parent_experiment_config, input_case):
@@ -228,6 +235,12 @@ def test_cmip7_near_surface_co2_write(tmp_path, parent_experiment_config, input_
         ],
         dtype=np.float32,
     )
+    if input_case in {
+        "different-fill-files",
+        "different-missing-files",
+        "packed-files",
+    }:
+        lowest[1, 0, 0] = np.float32(1e20)
     tracer[:, 2] = lowest
     native = xr.Dataset(
         {
@@ -282,7 +295,38 @@ def test_cmip7_near_surface_co2_write(tmp_path, parent_experiment_config, input_
                 )
             if i == 1 and input_case == "reordered-files":
                 month = month.isel({level: [2, 1, 0]})
-            month.to_netcdf(path)
+            if i == 1 and input_case == "bad-height-units-files":
+                month.theta_level_height.attrs["units"] = "km"
+            if i == 1 and input_case == "bad-height-positive-files":
+                month.theta_level_height.attrs["positive"] = "down"
+            if i == 1 and input_case == "bad-tracer-units-files":
+                month.fld_s00i252.attrs["units"] = "mol mol-1"
+            if i == 1 and input_case in {
+                "different-fill-files",
+                "different-missing-files",
+            }:
+                month["fld_s00i252"] = month.fld_s00i252.where(
+                    month.fld_s00i252 != np.float32(1e20), np.float32(-9999)
+                )
+                attr = (
+                    "_FillValue"
+                    if input_case == "different-fill-files"
+                    else "missing_value"
+                )
+                month.fld_s00i252.attrs[attr] = np.float32(-9999)
+            encoding = {}
+            if i == 1 and input_case == "packed-files":
+                month["fld_s00i252"] = month.fld_s00i252.where(
+                    month.fld_s00i252 != np.float32(1e20)
+                )
+                month.fld_s00i252.attrs.pop("_FillValue", None)
+                encoding["fld_s00i252"] = {
+                    "dtype": "int16",
+                    "scale_factor": 1e-7,
+                    "add_offset": 0.0004,
+                    "_FillValue": -32768,
+                }
+            month.to_netcdf(path, encoding=encoding)
             input_data.append(path)
     with ACCESS_ESM_CMORiser(
         input_data=input_data,
@@ -308,9 +352,19 @@ def test_cmip7_near_surface_co2_write(tmp_path, parent_experiment_config, input_
             return
         if input_case == "missing-height":
             with pytest.raises(
-                ValueError, match="Required input coordinates.*theta_level_height"
+                ValueError, match="Required native input.*theta_level_height"
             ):
                 cmoriser.run()
+            return
+        if input_case.startswith("bad-"):
+            match = (
+                "metres, positive up"
+                if input_case.startswith("bad-height")
+                else "mass mixing ratio units"
+            )
+            with pytest.raises(ValueError, match=match):
+                cmoriser.run(write_output=True)
+            assert not list((tmp_path / "out").glob("*.nc"))
             return
         cmoriser.run(write_output=True)
         files = cmoriser.written_files
@@ -338,6 +392,13 @@ def test_cmip7_near_surface_co2_write(tmp_path, parent_experiment_config, input_
         actual = field[:]
         np.testing.assert_allclose(actual.filled(np.nan), expected)
         np.testing.assert_array_equal(actual.mask, np.isnan(expected))
+    qc = validate_cmip7_output_detailed(files[0])
+    assert qc.passed and qc.warning is None
+    assert qc.variable_id == "co2"
+    assert qc.units == "1E-06"
+    assert qc.allowed_min == 0.0 and qc.allowed_max == 20000.0
+    assert qc.observed_min == pytest.approx(np.nanmin(expected))
+    assert qc.observed_max == pytest.approx(np.nanmax(expected))
 
 
 @pytest.mark.unit

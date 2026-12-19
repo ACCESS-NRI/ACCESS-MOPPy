@@ -36,6 +36,7 @@ from access_moppy.casa_time import (
 from access_moppy.defaults import DEFAULT_CHUNK_YEARS
 from access_moppy.derivations import (
     TIME_REDUCTION_OPERATIONS,
+    custom_functions,
     optional_model_variables,
 )
 from access_moppy.executors.repack_queue import RepackQueue
@@ -210,6 +211,7 @@ def _preprocess_open_mfdataset(
     required_vars: frozenset[str],
     input_time_convention: str | None = None,
     input_coordinates: tuple[str, ...] = (),
+    input_preprocess: str | None = None,
 ) -> xr.Dataset:
     """Preprocess one file for ``xr.open_mfdataset`` without capturing ``self``.
 
@@ -224,6 +226,8 @@ def _preprocess_open_mfdataset(
         # Requested coordinates are retained alongside the data variables
         # (see the xarray-input branch in ``CMORiser.load_dataset`` for why).
         ds = ds[list(required_vars & (set(ds.data_vars) | set(ds.coords)))]
+    if input_preprocess:
+        ds = custom_functions[input_preprocess](ds)
 
     # Canonicalize UM auxiliary time dimensions (time_0/time_1) to a single
     # "time" axis when the selected variables use exactly one such axis. Keep
@@ -821,6 +825,9 @@ class CMORiser:
             required_vars: Optional list of required variables to extract
         """
 
+        mapping_entry = self.mapping.get(self.cmor_name, {})
+        input_preprocess = mapping_entry.get("input_preprocess")
+
         # If input is already an xarray object, use it directly
         if self.input_is_xarray:
             self.ds = (
@@ -874,6 +881,8 @@ class CMORiser:
                         len(coords_to_drop),
                         coords_to_drop,
                     )
+            if input_preprocess:
+                self.ds = custom_functions[input_preprocess](self.ds)
 
         else:
             # If no input files were provided, initialise an empty Dataset.
@@ -888,12 +897,9 @@ class CMORiser:
             preprocess = partial(
                 _preprocess_open_mfdataset,
                 required_vars=frozenset(required_vars or ()),
-                input_time_convention=self.mapping.get(self.cmor_name, {}).get(
-                    "input_time_convention"
-                ),
-                input_coordinates=tuple(
-                    self.mapping.get(self.cmor_name, {}).get("input_coordinates", ())
-                ),
+                input_time_convention=mapping_entry.get("input_time_convention"),
+                input_coordinates=tuple(mapping_entry.get("input_coordinates", ())),
+                input_preprocess=input_preprocess,
             )
 
             # Open the first file once to probe its structure.  This single handle
@@ -1059,7 +1065,6 @@ class CMORiser:
         # cause with a missing-time error (e.g. 3hr.tran in a packed stream).
         # Inputs a formula reads only as {"optional": ...} may be absent
         # (e.g. hfds uses frazil_3d_int_z or falls back to frazil_2d).
-        mapping_entry = self.mapping.get(self.cmor_name, {})
         model_vars = mapping_entry.get("model_variables") or []
         calc = mapping_entry.get("calculation") or {}
         optional = (

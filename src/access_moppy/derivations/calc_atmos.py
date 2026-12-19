@@ -121,6 +121,35 @@ def co2_to_plev19(tracer, model_pressure, heaviside):
     return co2.astype(tracer.dtype)
 
 
+def _validate_near_surface_co2_metadata(tracer, theta_height):
+    if tracer.attrs.get("units") not in {"1", "kg kg-1", "kg/kg"}:
+        raise ValueError("Near-surface CO2 needs tracer mass mixing ratio units")
+    if (
+        theta_height.attrs.get("units") != "m"
+        or theta_height.attrs.get("positive", "up") != "up"
+    ):
+        raise ValueError(
+            "Near-surface CO2 needs theta_level_height in metres, positive up"
+        )
+
+
+def prepare_near_surface_co2_inputs(ds):
+    """Validate and decode each native input before files are concatenated."""
+    names = ["fld_s00i252", "theta_level_height"]
+    for name in names:
+        if name not in ds:
+            raise ValueError(
+                f"Required native input '{name}' not found for near-surface CO2"
+            )
+    _validate_near_surface_co2_metadata(ds[names[0]], ds[names[1]])
+
+    # The raw loader deliberately disables CF decoding. Once xarray combines
+    # files, only one set of attributes survives. Decode these fields now so
+    # each file's fill values, missing values and packing are handled correctly.
+    decoded = xr.decode_cf(ds[names], decode_times=False, decode_coords=False)
+    return ds.assign({name: decoded[name].variable for name in names})
+
+
 def co2_near_surface(tracer, theta_height):
     """Estimate near-surface CO2 from the lowest ACCESS-ESM1.6 theta level.
 
@@ -131,22 +160,13 @@ def co2_near_surface(tracer, theta_height):
     level_dim = "model_theta_level_number"
     if set(tracer.dims) != {"time", level_dim, "lat", "lon"}:
         raise ValueError("Near-surface CO2 needs the tracer on the UM theta-level grid")
-    if tracer.attrs.get("units") not in {"1", "kg kg-1", "kg/kg"}:
-        raise ValueError("Near-surface CO2 needs tracer mass mixing ratio units")
+    _validate_near_surface_co2_metadata(tracer, theta_height)
     if theta_height.dims != (level_dim,) or theta_height.size == 0:
         raise ValueError("Near-surface CO2 needs a one-dimensional theta_level_height")
     if not theta_height.get_index(level_dim).equals(tracer.get_index(level_dim)):
         raise ValueError(
             "Near-surface CO2 needs the tracer and height on the same levels"
         )
-    if (
-        theta_height.attrs.get("units") != "m"
-        or theta_height.attrs.get("positive", "up") != "up"
-    ):
-        raise ValueError(
-            "Near-surface CO2 needs theta_level_height in metres, positive up"
-        )
-
     heights = theta_height.values
     if (
         not np.issubdtype(heights.dtype, np.number)
