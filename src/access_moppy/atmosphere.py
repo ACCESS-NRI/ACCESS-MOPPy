@@ -193,6 +193,7 @@ class Atmosphere_CMORiser(CMORiser):
         # Original logic for other calculation types
         # Select input variables required for the CMOR variable
         required_vars = self.mapping[self.cmor_name]["model_variables"]
+        input_coordinates = self.mapping[self.cmor_name].get("input_coordinates", [])
 
         required_axes, axes_rename_map = self.vocab._get_axes(self.mapping)
         required_bounds, bounds_rename_map = self.vocab._get_required_bounds_variables(
@@ -201,6 +202,7 @@ class Atmosphere_CMORiser(CMORiser):
 
         required = set(
             list(required_vars)
+            + input_coordinates
             + list(axes_rename_map.keys())
             + list(bounds_rename_map.keys())
         )
@@ -218,9 +220,15 @@ class Atmosphere_CMORiser(CMORiser):
                 f"Available data variables: {available}. "
                 f"Check the 'model_variables' entry in the mapping."
             )
+        missing_coordinates = [v for v in input_coordinates if v not in self.ds]
+        if missing_coordinates:
+            raise ValueError(
+                f"Required input coordinates {missing_coordinates} not found in "
+                f"the input for '{self.cmor_name}'."
+            )
 
         # Remove spurious time dimensions from spatial bounds and coordinates
-        self.remove_spurious_time_dimensions(required_vars)
+        self.remove_spurious_time_dimensions([*required_vars, *input_coordinates])
 
         # Ensure time dimension is sorted
         self.sort_time_dimension()
@@ -231,7 +239,9 @@ class Atmosphere_CMORiser(CMORiser):
             if required_vars[0] != self.cmor_name:
                 self.ds = self.ds.rename({required_vars[0]: self.cmor_name})
         elif calc["type"] == "formula":
-            context = {var: self.ds[var] for var in required_vars}
+            context = {
+                var: self.ds[var] for var in [*required_vars, *input_coordinates]
+            }
             context.update(custom_functions)
 
             # Save original time attrs before formula (decode_cf moves them to encoding)
@@ -291,7 +301,7 @@ class Atmosphere_CMORiser(CMORiser):
             self.ds = self.ds.drop_vars(
                 [
                     var
-                    for var in required_vars
+                    for var in [*required_vars, *input_coordinates]
                     if var != self.cmor_name and var not in required_bounds.keys()
                 ],
                 errors="ignore",

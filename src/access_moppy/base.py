@@ -209,6 +209,7 @@ def _preprocess_open_mfdataset(
     *,
     required_vars: frozenset[str],
     input_time_convention: str | None = None,
+    input_coordinates: tuple[str, ...] = (),
 ) -> xr.Dataset:
     """Preprocess one file for ``xr.open_mfdataset`` without capturing ``self``.
 
@@ -299,6 +300,13 @@ def _preprocess_open_mfdataset(
     ]
     if aux_time_coords:
         ds = ds.drop_vars(aux_time_coords)
+    # Retain each file's auxiliary calculation coordinates through concatenation.
+    # With compat="override", xarray otherwise silently keeps the first file's
+    # static values, even when the coordinates differ in subsequent files.
+    if "time" in ds.dims:
+        for name in input_coordinates:
+            if name in ds and "time" not in ds[name].dims:
+                ds[name] = ds[name].expand_dims(time=ds.sizes["time"])
     # Split ACCESS-ESM1.6 MOM5 output writes a "bnds" dimension coordinate that
     # is never filled (every value is the netCDF default fill). It carries no
     # information, and once its duplicate index is dropped below it stops
@@ -883,6 +891,9 @@ class CMORiser:
                 input_time_convention=self.mapping.get(self.cmor_name, {}).get(
                     "input_time_convention"
                 ),
+                input_coordinates=tuple(
+                    self.mapping.get(self.cmor_name, {}).get("input_coordinates", ())
+                ),
             )
 
             # Open the first file once to probe its structure.  This single handle
@@ -1063,6 +1074,17 @@ class CMORiser:
                 f"for '{self.compound_name}'. Supply these diagnostics at the "
                 "requested frequency."
             )
+
+        # Auxiliary calculation coordinates describe the static source grid.
+        # Confirm their copies agree before any temporal resampling or generic
+        # cleanup of time dimensions can hide changes in the coordinate.
+        for name in mapping_entry.get("input_coordinates", []):
+            if name in self.ds and "time" in self.ds[name].dims:
+                coordinate = self.ds[name]
+                reference = coordinate.isel(time=0, drop=True)
+                if not bool((coordinate == reference).all().compute()):
+                    raise ValueError(f"Input coordinate '{name}' changes across time")
+                self.ds[name] = reference
 
         # Apply temporal resampling if enabled and needed. Skipped when the
         # variable's own calculation performs the temporal reduction: the

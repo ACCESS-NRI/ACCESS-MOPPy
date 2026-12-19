@@ -121,6 +121,49 @@ def co2_to_plev19(tracer, model_pressure, heaviside):
     return co2.astype(tracer.dtype)
 
 
+def co2_near_surface(tracer, theta_height):
+    """Estimate near-surface CO2 from the lowest ACCESS-ESM1.6 theta level.
+
+    The native tracer is a mass mixing ratio. Convert to mole fraction using
+    the ACCESS CO2 convention (28.97 / 44.01), then express it in ppm for the
+    CMIP near-surface product.
+    """
+    level_dim = "model_theta_level_number"
+    if set(tracer.dims) != {"time", level_dim, "lat", "lon"}:
+        raise ValueError("Near-surface CO2 needs the tracer on the UM theta-level grid")
+    if tracer.attrs.get("units") not in {"1", "kg kg-1", "kg/kg"}:
+        raise ValueError("Near-surface CO2 needs tracer mass mixing ratio units")
+    if theta_height.dims != (level_dim,) or theta_height.size == 0:
+        raise ValueError("Near-surface CO2 needs a one-dimensional theta_level_height")
+    if not theta_height.get_index(level_dim).equals(tracer.get_index(level_dim)):
+        raise ValueError(
+            "Near-surface CO2 needs the tracer and height on the same levels"
+        )
+    if (
+        theta_height.attrs.get("units") != "m"
+        or theta_height.attrs.get("positive", "up") != "up"
+    ):
+        raise ValueError(
+            "Near-surface CO2 needs theta_level_height in metres, positive up"
+        )
+
+    heights = theta_height.values
+    if (
+        not np.issubdtype(heights.dtype, np.number)
+        or not np.isfinite(heights).all()
+        or np.unique(heights).size != heights.size
+    ):
+        raise ValueError("Near-surface CO2 needs finite, unique theta-level heights")
+    lowest = int(heights.argmin())
+    if not np.isclose(heights[lowest], 20.0, rtol=0, atol=0.01):
+        raise ValueError("Near-surface CO2 needs the nominal 20 m lowest theta level")
+
+    result = tracer.isel({level_dim: lowest}, drop=True) * (28.97 / 44.01 * 1e6)
+    # The source metadata describes a mass fraction on hybrid model levels.
+    result.attrs = {}
+    return result
+
+
 #
 # Utilities
 # ----------------------------------------------------------------------

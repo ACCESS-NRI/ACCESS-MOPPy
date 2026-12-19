@@ -10,6 +10,7 @@ from access_moppy.derivations.calc_atmos import (
     cli_level_to_height,
     cloud_condensate_level_to_height,
     clw_level_to_height,
+    co2_near_surface,
     co2_to_plev19,
     level_to_height,
 )
@@ -123,6 +124,7 @@ custom_functions = {
         cloud_condensate_level_to_height, cmor_name="clw"
     ),
     "level_to_height": level_to_height,
+    "co2_near_surface": co2_near_surface,
     "co2_to_plev19": co2_to_plev19,
     "calculate_areacella": calculate_areacella,
     "isel": lambda x, **kwargs: x.isel(**kwargs),
